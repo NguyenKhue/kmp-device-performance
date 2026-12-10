@@ -3,10 +3,23 @@ package dev.lowtide.deviceperf
 /**
  * Measures the device and places it in a [DeviceTier].
  *
- * Skeleton: no implementation yet. The signals (RAM, CPU cores and frequency,
- * Android's media performance class / low-RAM flag, iOS hardware model,
- * a short benchmark) and the thresholds between tiers are still to be decided.
+ * The classification is done once: the first call reads the platform signals, decides, and keeps
+ * the result, so later calls are cheap and always answer the same profile.
+ *
+ * Some signals (on Android the media performance class) are only available from a slow source.
+ * [profile] waits for them, bounded by [TierConfig.asyncTimeout]; [profileNow] uses whatever is
+ * already at hand and fetches the slow signals in the background for the next launch.
  */
 public interface DeviceClassifier {
+    /** The device's tier. Same as `profile().tier`, once the slow signals are in. */
     public suspend fun classify(): DeviceTier
+
+    /** The full [DeviceProfile], waiting for the slow signals as long as the timeout allows. */
+    public suspend fun profile(): DeviceProfile
+
+    /**
+     * The [DeviceProfile] from the signals available right now: never suspends, never waits for
+     * the slow signals, and returns the same instance on every call.
+     */
+    public fun profileNow(): DeviceProfile
 }
