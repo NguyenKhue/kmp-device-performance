@@ -1,8 +1,10 @@
 # CLAUDE.md
 
-kmp-device-performance: a Kotlin Multiplatform library (Android + iOS) that
-analyses the device and classifies it as a low-, mid- or high-end device
-(`DeviceTier`). Currently a skeleton: API shapes only, no platform code.
+kmp-device-performance: a Kotlin Multiplatform library (Android + iOS) that reads the
+device's signals (RAM, CPU, SoC, media performance class) and classifies it as `Low`,
+`Mid` or `High` (`DeviceTier`), with the signals and the `TierReason` it decided from.
+`deviceperf-core` holds the rules; `deviceperf-play-services` optionally reads the media
+performance class from Play services; `sample/` shows the real profile.
 
 ## Commands
 
@@ -11,6 +13,7 @@ analyses the device and classifies it as a low-, mid- or high-end device
 ./gradlew :deviceperf-core:testAndroidHostTest    # Android host
 ./gradlew iosSimulatorArm64Test                   # iOS side
 ./gradlew :sample:androidApp:assembleDebug        # sample app (Android)
+./gradlew :sample:androidApp:installDebug         # ... onto a running device/emulator
 ```
 
 ## Rules

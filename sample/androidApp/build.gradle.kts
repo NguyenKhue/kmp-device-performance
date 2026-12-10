@@ -45,5 +45,7 @@ android {
 
 dependencies {
     implementation(project(":sample:shared"))
+    // Optional: reads the media performance class from Play services when the build lacks one.
+    implementation(project(":deviceperf-play-services"))
     implementation(libs.androidx.activity.compose)
 }

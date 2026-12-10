@@ -10,6 +10,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { SampleApp() }
+        val classifier = (application as SampleApplication).classifier
+        setContent { SampleApp(classifier) }
     }
 }
