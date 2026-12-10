@@ -43,6 +43,8 @@ class CpuFreqTest {
         // The Android emulator writes "2" into cpuinfo_max_freq.
         assertNull(maxCpuFreqKhz(4, readerOf(listOf("2", "2", "2", "2"))))
         assertEquals(1_000_000L, maxCpuFreqKhz(2, readerOf(listOf("299999", "1000000"))))
+        // The boundary is inclusive: 300 MHz exactly is still a plausible clock.
+        assertEquals(300_000L, maxCpuFreqKhz(1, readerOf(listOf("300000"))))
     }
 }
 

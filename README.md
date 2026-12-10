@@ -27,22 +27,52 @@ implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0")
 ### Android
 
 ```kotlin
+import dev.lowtide.deviceperf.DeviceClassifier
+import dev.lowtide.deviceperf.DevicePerformance
+import dev.lowtide.deviceperf.create
+import dev.lowtide.deviceperf.playservices.PlayServicesMpcSource
+
 // In an Application (or wherever the app keeps its singletons):
 val classifier: DeviceClassifier = DevicePerformance.create(
     context = this,
     mpcSource = PlayServicesMpcSource(this), // omit if the app does not ship Play services
 )
-
-val profile = classifier.profileNow() // immediate: signals available right now
 ```
 
-`profileNow()` never suspends. `profile()` is `suspend`: it waits for the slow media performance
-class, at most `TierConfig.asyncTimeout` (2 s by default), and returns the same instance when
-`profileNow()` already computed one.
+`profile()` (suspend) is the recommended first call: it waits up to `TierConfig.asyncTimeout` for
+the slow signals, so the media performance class from Play services is already part of the profile
+it returns.
+
+```kotlin
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
+// Any coroutine works; lifecycleScope just ties this one to the screen's lifetime.
+lifecycleScope.launch {
+    val profile = classifier.profile() // at most TierConfig.asyncTimeout, 2 s by default
+}
+```
+
+`profileNow()` is the synchronous alternative: it never waits and answers from the signals
+available right now, so no coroutine is needed. But it must not be called first when the slow class
+matters. A classifier remembers the profile it computed, so calling `profileNow()` first makes that
+profile the process's answer: the slow class is not part of it and is only used from the next launch
+(the fetch runs in the background and its answer is cached), and a later `profile()` on the same
+classifier returns the same instance at once.
+
+```kotlin
+val profile = classifier.profileNow() // immediate; slow signals reach the next launch
+```
 
 ### iOS
 
 ```kotlin
+import androidx.compose.ui.window.ComposeUIViewController
+import dev.lowtide.deviceperf.DevicePerformance
+import dev.lowtide.deviceperf.create
+import dev.lowtide.deviceperf.sample.SampleApp
+import platform.UIKit.UIViewController
+
 // iosMain
 private val classifier by lazy { DevicePerformance.create() }
 
@@ -55,10 +85,17 @@ the static signals are read.
 
 ### Common code
 
+`classify()` is `suspend` (like `profile()`), so call it from a suspend function or a coroutine:
+
 ```kotlin
-val tier: DeviceTier = classifier.classify()
-if (tier <= DeviceTier.Mid) {
-    // downscale images, fewer preloads, smaller cache
+import dev.lowtide.deviceperf.DeviceClassifier
+import dev.lowtide.deviceperf.DeviceTier
+
+suspend fun tune(classifier: DeviceClassifier) {
+    val tier: DeviceTier = classifier.classify()
+    if (tier <= DeviceTier.Mid) {
+        // downscale images, fewer preloads, smaller cache
+    }
 }
 ```
 
@@ -66,8 +103,19 @@ if (tier <= DeviceTier.Mid) {
 
 ```kotlin
 implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0")
+```
 
-val classifier = DevicePerformance.create(context, mpcSource = PlayServicesMpcSource(context))
+```kotlin
+import android.content.Context
+import dev.lowtide.deviceperf.DeviceClassifier
+import dev.lowtide.deviceperf.DevicePerformance
+import dev.lowtide.deviceperf.create
+import dev.lowtide.deviceperf.playservices.PlayServicesMpcSource
+
+val classifier: DeviceClassifier = DevicePerformance.create(
+    context = context,
+    mpcSource = PlayServicesMpcSource(context),
+)
 ```
 
 The module adds value next to the platform's own `Build.VERSION.MEDIA_PERFORMANCE_CLASS`: it can
@@ -84,7 +132,7 @@ Any signal the platform cannot provide is `null`, and the classifier still answe
 |---|---|---|
 | Total RAM | `ActivityManager.MemoryInfo.totalMem` | `NSProcessInfo.physicalMemory` |
 | CPU cores | `Runtime.availableProcessors()` | `NSProcessInfo.activeProcessorCount` |
-| Max CPU frequency | fastest core's `cpuinfo_max_freq` in sysfs | not exposed, always `null` |
+| Max CPU frequency | fastest core's `cpuinfo_max_freq` in sysfs; a reading below 300 MHz counts as unreadable (the Android emulator reports 2 kHz), so the frequency is then `null` | not exposed, always `null` |
 | Low-RAM device | `ActivityManager.isLowRamDevice` | always `null` |
 | Media performance class | `Build.VERSION.MEDIA_PERFORMANCE_CLASS` (API 31+, else `0`), or Play services | always `null` |
 | SoC model | `Build.SOC_MODEL` (API 31+) | always `null` |
@@ -124,6 +172,12 @@ The thresholds, the low-end SoC list and per-model/per-SoC overrides are all par
 `TierConfig`, so a fleet-specific correction does not need a new library release:
 
 ```kotlin
+import dev.lowtide.deviceperf.AndroidThresholds
+import dev.lowtide.deviceperf.DeviceTier
+import dev.lowtide.deviceperf.IosThresholds
+import dev.lowtide.deviceperf.TierConfig
+import kotlin.time.Duration.Companion.seconds
+
 val config = TierConfig(
     android = AndroidThresholds(lowMaxRamGb = 4, highMinRamGb = 8, lowMaxCores = 4),
     ios = IosThresholds(lowMaxRamGb = 3, highMinRamGb = 6),
@@ -138,6 +192,11 @@ val config = TierConfig(
 A custom `TierPolicy` replaces the rules entirely:
 
 ```kotlin
+import dev.lowtide.deviceperf.DeviceTier
+import dev.lowtide.deviceperf.TierDecision
+import dev.lowtide.deviceperf.TierPolicy
+import dev.lowtide.deviceperf.TierReason
+
 val policy = TierPolicy { signals, _ ->
     val cores = signals.cpuCores ?: 0
     TierDecision(
@@ -150,11 +209,11 @@ val config = TierConfig(policy = policy)
 
 ## Threading
 
-The first `profileNow()` (or `profile()`) reads sysfs and `SharedPreferences` on the calling
+The first `profile()` (or `profileNow()`) reads sysfs and `SharedPreferences` on the calling
 thread — a one-time cost of a few milliseconds. Apps that care about their startup budget can call
-it off the main thread, for example `withContext(Dispatchers.Default) { classifier.profileNow() }`
-or `classifier.profile()` from a coroutine. Waiters on the slow Play services fetch never block a
-thread: it runs once on `Dispatchers.IO` in the library's own scope.
+it off the main thread, for example `classifier.profile()` from a coroutine (the recommended first
+call) or `withContext(Dispatchers.Default) { classifier.profileNow() }`. Waiters on the slow Play
+services fetch never block a thread: it runs once on `Dispatchers.IO` in the library's own scope.
 
 ## Build
 

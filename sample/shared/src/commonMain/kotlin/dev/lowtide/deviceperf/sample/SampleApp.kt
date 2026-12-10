@@ -31,6 +31,7 @@ import dev.lowtide.deviceperf.DeviceProfile
 import dev.lowtide.deviceperf.DeviceTier
 import dev.lowtide.deviceperf.Platform
 import dev.lowtide.deviceperf.TierReason
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /** What a value is called when the library could not read it. */
@@ -56,10 +57,12 @@ public fun SampleApp(classifier: DeviceClassifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TierScreen(classifier: DeviceClassifier) {
-    // profileNow() reads the signals on this (the calling) thread the first time, a one-time cost
-    // of a few milliseconds; that is what lets the screen show a tier immediately. profile() then
-    // waits for the slow signals (if any) and returns the same instance when one already exists.
-    var profile by remember(classifier) { mutableStateOf(classifier.profileNow()) }
+    // profile() waits for the slow signals — on Android the Play services media performance
+    // class — up to TierConfig.asyncTimeout, so the module's value shows in this very profile.
+    // Calling profileNow() first would memoize a profile without that class, and this call would
+    // only return that same instance. The read happens in a LaunchedEffect, so the screen shows a
+    // short "Measuring…" line instead of blocking composition.
+    var profile by remember(classifier) { mutableStateOf<DeviceProfile?>(null) }
     LaunchedEffect(classifier) {
         profile = classifier.profile()
     }
@@ -73,8 +76,13 @@ private fun TierScreen(classifier: DeviceClassifier) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            TierCard(profile)
-            SignalsCard(profile)
+            val measured = profile
+            if (measured == null) {
+                Text("Measuring…", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                TierCard(measured)
+                SignalsCard(measured)
+            }
         }
     }
 }
@@ -206,9 +214,12 @@ private fun heuristicText(reason: TierReason.Heuristic, tier: DeviceTier): Strin
 
 /** Formats [value] with two decimals; common code has no `String.format`. */
 private fun format2(value: Double): String {
-    val hundredths = (value * 100.0).roundToLong()
+    // The integer division below truncates toward zero, so a negative value would print a wrong
+    // fraction ("0.-50" for -0.5): format the magnitude and re-attach the sign instead.
+    val negative = value < 0.0
+    val hundredths = (abs(value) * 100.0).roundToLong()
     val whole = hundredths / 100
     val fraction = (hundredths % 100).toInt()
     val padded = if (fraction < 10) "0$fraction" else "$fraction"
-    return "$whole.$padded"
+    return if (negative) "-$whole.$padded" else "$whole.$padded"
 }

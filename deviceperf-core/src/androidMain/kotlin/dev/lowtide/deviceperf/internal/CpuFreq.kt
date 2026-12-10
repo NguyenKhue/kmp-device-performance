@@ -2,10 +2,13 @@ package dev.lowtide.deviceperf.internal
 
 import java.io.File
 
-/** The sysfs file where the kernel publishes one core's maximum frequency, in kHz. */
-/** 300 MHz: no phone CPU since the first Android devices tops out below this. */
+/**
+ * Any real phone CPU tops out far above 300 MHz (the first Android phone ran at 528 MHz); a lower
+ * reading is a broken file.
+ */
 private const val MIN_PLAUSIBLE_KHZ = 300_000L
 
+/** The sysfs file where the kernel publishes one core's maximum frequency, in kHz. */
 private fun cpuFreqPath(core: Int): String =
     "/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq"
 
