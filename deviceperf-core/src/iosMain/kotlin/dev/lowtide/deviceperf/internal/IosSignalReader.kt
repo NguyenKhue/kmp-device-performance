@@ -84,7 +84,6 @@ internal class IosSignalReader : SignalReader {
             null
         }
 
-    /** The model the simulator emulates; a real device sets nothing, so this is then `null`. */
     /**
      * The OS version as UIDevice's `systemVersion` spells it ("17.2", "17.2.1"), but read from
      * NSProcessInfo: UIDevice is a main-thread UIKit API, and the reader may run on any thread.
@@ -96,6 +95,7 @@ internal class IosSignalReader : SignalReader {
             else "$majorVersion.$minorVersion.$patchVersion"
         }
 
+    /** The model the simulator emulates; a real device sets nothing, so this is then `null`. */
     private fun simulatorModel(): String? =
         try {
             NSProcessInfo.processInfo.environment[SIMULATOR_MODEL_IDENTIFIER] as? String
