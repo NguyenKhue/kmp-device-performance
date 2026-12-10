@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/gradle-setup
-      - run: ./gradlew :deviceperf-core:testAndroidHostTest
+      - run: ./gradlew :deviceperf-core:testAndroidHostTest :sample:androidApp:assembleDebug
 
   ios:
     name: iOS simulator tests

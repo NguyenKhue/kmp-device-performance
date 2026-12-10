@@ -32,3 +32,7 @@ dependencyResolutionManagement {
 }
 
 include(":deviceperf-core")
+
+// Example app: consumes the library as a project dependency, never published.
+include(":sample:shared")
+include(":sample:androidApp")
