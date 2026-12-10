@@ -37,6 +37,13 @@ class CpuFreqTest {
         assertEquals(1_800_000L, maxCpuFreqKhz(3, readerOf(listOf("0", "-5", "1800000"))))
         assertNull(maxCpuFreqKhz(1, readerOf(listOf("0"))))
     }
+
+    @Test
+    fun maxFreq_ignoresImplausiblyLowReadings() {
+        // The Android emulator writes "2" into cpuinfo_max_freq.
+        assertNull(maxCpuFreqKhz(4, readerOf(listOf("2", "2", "2", "2"))))
+        assertEquals(1_000_000L, maxCpuFreqKhz(2, readerOf(listOf("299999", "1000000"))))
+    }
 }
 
 /**

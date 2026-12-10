@@ -3,6 +3,9 @@ package dev.lowtide.deviceperf.internal
 import java.io.File
 
 /** The sysfs file where the kernel publishes one core's maximum frequency, in kHz. */
+/** 300 MHz: no phone CPU since the first Android devices tops out below this. */
+private const val MIN_PLAUSIBLE_KHZ = 300_000L
+
 private fun cpuFreqPath(core: Int): String =
     "/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq"
 
@@ -35,8 +38,10 @@ internal fun maxCpuFreqKhz(cpuCount: Int, readFile: (String) -> String?): Long? 
     var fastest: Long? = null
     for (core in 0 until cpuCount) {
         // The file is newline-terminated and some kernels pad it, so trim before parsing.
-        // A zero or negative reading is a broken file, not a speed.
-        val khz = readFile(cpuFreqPath(core))?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: continue
+        // Below a plausible phone clock the file is broken, not slow: the Android emulator
+        // reports "2" here, and taking that as 2 kHz would rate any emulator Low.
+        val khz = readFile(cpuFreqPath(core))?.trim()?.toLongOrNull()
+            ?.takeIf { it >= MIN_PLAUSIBLE_KHZ } ?: continue
         val previous = fastest
         fastest = if (previous == null || khz > previous) khz else previous
     }
