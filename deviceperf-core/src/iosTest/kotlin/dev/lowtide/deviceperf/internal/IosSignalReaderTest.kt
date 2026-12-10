@@ -1,0 +1,52 @@
+package dev.lowtide.deviceperf.internal
+
+import dev.lowtide.deviceperf.Platform
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class IosSignalReaderTest {
+
+    @Test
+    fun simulator_readsModelFromEnvironment() {
+        // A simulator's hw.machine is the Mac's architecture, so it must not win.
+        assertEquals(
+            expected = "iPhone15,2",
+            actual = resolveModel(hwMachine = "arm64", simulatorModel = "iPhone15,2"),
+        )
+    }
+
+    @Test
+    fun device_usesHwMachine() {
+        // A real device sets no SIMULATOR_MODEL_IDENTIFIER, so the hardware id is the answer.
+        assertEquals(
+            expected = "iPhone14,2",
+            actual = resolveModel(hwMachine = "iPhone14,2", simulatorModel = null),
+        )
+    }
+
+    @Test
+    fun nothing_isUnknown() {
+        // A blank environment value is no answer either: the model must never be blank.
+        assertEquals(
+            expected = "unknown",
+            actual = resolveModel(hwMachine = null, simulatorModel = ""),
+        )
+    }
+
+    @Test
+    fun reader_readsRealValues() {
+        val signals = IosSignalReader().read()
+
+        assertEquals(Platform.Ios, signals.platform)
+
+        val ram = assertNotNull(signals.totalRamBytes, "RAM must be readable on iOS")
+        assertTrue(ram > 0L, "reported RAM was $ram")
+
+        val cores = assertNotNull(signals.cpuCores, "the core count must be readable on iOS")
+        assertTrue(cores > 0, "reported core count was $cores")
+
+        assertTrue(signals.deviceModel.isNotBlank(), "model was '${signals.deviceModel}'")
+    }
+}
