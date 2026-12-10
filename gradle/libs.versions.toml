@@ -10,6 +10,9 @@ android-targetSdk = "37"
 kotlin = "2.5.0"
 coroutines = "1.11.0"
 
+# deviceperf-play-services only.
+playServicesDevicePerformance = "16.1.0"
+
 # Sample app only (sample/); deviceperf-core stays Compose-free and depends on none of these.
 composeMultiplatform = "1.13.0"
 material3 = "1.13.0"
@@ -20,6 +23,9 @@ kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotl
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
+# deviceperf-play-services only: the GMS Task/await bridge and the class Play services reports.
+play-services-deviceperformance = { module = "com.google.android.gms:play-services-deviceperformance", version.ref = "playServicesDevicePerformance" }
+kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
 
 # Sample app only.
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }

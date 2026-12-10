@@ -32,6 +32,7 @@ dependencyResolutionManagement {
 }
 
 include(":deviceperf-core")
+include(":deviceperf-play-services")
 
 // Example app: consumes the library as a project dependency, never published.
 include(":sample:shared")
