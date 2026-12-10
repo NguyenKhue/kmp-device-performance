@@ -1,0 +1,32 @@
+name: Publish
+
+# Push a tag `v<version>` (the version in build.gradle.kts) and this publishes every
+# module to GitHub Packages. macOS, because the iOS klibs only build there.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  GRADLE_OPTS: >-
+    -Dorg.gradle.daemon=false
+    -Dorg.gradle.jvmargs=-Xmx4g
+    -Dkotlin.daemon.jvmargs=-Xmx4g
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle-setup
+      - name: The tag matches the build's version
+        run: |
+          version=$(sed -n 's/^ *version = "\(.*\)"/\1/p' build.gradle.kts)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::tag $GITHUB_REF_NAME != v$version"; exit 1; }
+      - name: Test, then publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew iosSimulatorArm64Test testAndroidHostTest publishAllPublicationsToGitHubPackagesRepository

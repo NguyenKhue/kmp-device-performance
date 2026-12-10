@@ -1,0 +1,26 @@
+name: Gradle setup
+description: JDK, Gradle caches and the Kotlin/Native cache, shared by every job.
+
+runs:
+  using: composite
+  steps:
+    # Zulu, not Temurin: gradle/gradle-daemon-jvm.properties pins the daemon to
+    # AZUL 21, and a mismatched vendor makes Gradle download its own JDK from
+    # foojay on every run.
+    - uses: actions/setup-java@v5
+      with:
+        distribution: zulu
+        java-version: '21'
+
+    # v5 rather than v6 on purpose: in v6 the caching component moved to
+    # Gradle's proprietary licence, free only for public repositories. v5 is
+    # MIT and behaves the same. Wrapper validation is built in since v4.
+    - uses: gradle/actions/setup-gradle@v5
+
+    # The single biggest win on the macOS jobs. Keyed on the version catalog so
+    # it survives everything except a Kotlin or dependency bump.
+    - uses: actions/cache@v6
+      with:
+        path: ~/.konan
+        key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+        restore-keys: konan-${{ runner.os }}-
