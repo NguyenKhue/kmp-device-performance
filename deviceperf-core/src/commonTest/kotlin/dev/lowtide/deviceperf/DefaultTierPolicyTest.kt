@@ -148,6 +148,15 @@ class DefaultTierPolicyTest {
     )
 
     @Test
+    fun zeroRam_isTreatedLikeUnknownRam() {
+        val zero = decide(android(ram = 0.0, cores = 8, freq = 3_000_000))
+        val unknown = decide(android(ram = null, cores = 8, freq = 3_000_000))
+        assertEquals(unknown.tier, zero.tier)
+        assertEquals(unknown.reason, zero.reason)
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(null, "ram-unknown"), zero)
+    }
+
+    @Test
     fun ios_3gb_isLow() =
         assertDecision(DeviceTier.Low, TierReason.Heuristic(3, "ram"), decide(ios(2.9)))
 

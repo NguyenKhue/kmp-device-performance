@@ -4,17 +4,22 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `Build.SOC_MODEL` values of clearly weak chips (uppercase). Compared case-insensitively.
+ * `Build.SOC_MODEL` values of clearly weak chips, compared case-insensitively.
+ *
+ * These are the low-end MediaTek and Qualcomm SoCs the library ships as a starting point; they are
+ * only reported on API 31+, so on older devices the check simply never matches. The list is not
+ * exhaustive and is not verified against every OEM build — apps that know their own fleet can (and
+ * should, where it matters) replace it via `AndroidThresholds(lowSocModels = ...)`.
  */
 public val DefaultLowSocModels: Set<String> = setOf(
-    "MT6761",
-    "MT6762",
-    "MT6765",
-    "SDM439",
-    "SDM450",
-    "MSM8917",
-    "MSM8937",
-    "MSM8953",
+    "MT6761", // MT6761 Helio A22
+    "MT6762", // MT6762 Helio P22
+    "MT6765", // MT6765 Helio P35/G35
+    "SDM439", // SDM439 Snapdragon 439
+    "SDM450", // SDM450 Snapdragon 450
+    "MSM8917", // MSM8917 Snapdragon 425
+    "MSM8937", // MSM8937 Snapdragon 430
+    "MSM8953", // MSM8953 Snapdragon 625
 )
 
 /** Thresholds for Android. RAM is in the rounded "class" GB (see the heuristic). */

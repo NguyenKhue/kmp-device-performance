@@ -7,13 +7,25 @@ public fun interface TierPolicy {
 
 private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
 
+/** The marketed RAM sizes the OS is compared against; ascending. */
+private val RAM_CLASSES_GB = intArrayOf(1, 2, 3, 4, 6, 8, 10, 12, 16, 24)
+
 /**
- * Rounds reported RAM to the marketed size: the OS reports less than physical RAM, so round up to
- * whole GiB, and above 4 GiB to the next even number (5.5 -> 6, 6.98 -> 8).
+ * Rounds reported RAM up to the marketed size: the OS reports less than physical RAM, so pick the
+ * smallest class in [RAM_CLASSES_GB] that is >= the reported GiB (3.54 -> 4, 6.98 -> 8, 13 -> 16).
+ * Above the largest class the value is simply rounded up to a whole GiB (24.5 -> 25).
+ *
+ * The comparison is done on exact byte counts so no rounding happens first, and it never adds to
+ * [totalRamBytes], so large inputs cannot overflow.
  */
 internal fun ramClassGb(totalRamBytes: Long): Int {
-    val gib = ((totalRamBytes + BYTES_PER_GIB - 1) / BYTES_PER_GIB).toInt().coerceAtLeast(1)
-    return if (gib > 4 && gib % 2 == 1) gib + 1 else gib
+    if (totalRamBytes <= 0L) return 1
+    for (cls in RAM_CLASSES_GB) {
+        if (totalRamBytes <= cls.toLong() * BYTES_PER_GIB) return cls
+    }
+    val whole = totalRamBytes / BYTES_PER_GIB
+    val ceil = if (totalRamBytes % BYTES_PER_GIB == 0L) whole else whole + 1
+    return ceil.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
 /** The built-in rules: overrides, platform flags, then RAM / CPU thresholds. */
@@ -41,7 +53,7 @@ public object DefaultTierPolicy : TierPolicy {
             return TierDecision(DeviceTier.High, TierReason.MediaPerformanceClass(mpc))
         }
 
-        val ram = signals.totalRamBytes?.let { ramClassGb(it) }
+        val ram = ramClassOrNull(signals.totalRamBytes)
         val cores = signals.cpuCores
         val freq = signals.maxCpuFreqKhz
 
@@ -71,6 +83,13 @@ public object DefaultTierPolicy : TierPolicy {
         return TierDecision(tier, TierReason.Heuristic(ram, limitedBy))
     }
 
+    /**
+     * Null and non-positive readings both mean "unknown RAM": a device that reports 0 bytes must
+     * not fall into class 1 and be classified Low.
+     */
+    private fun ramClassOrNull(totalRamBytes: Long?): Int? =
+        if (totalRamBytes == null || totalRamBytes <= 0L) null else ramClassGb(totalRamBytes)
+
     private fun isLowSoc(soc: String?, lowSocModels: Set<String>): Boolean {
         if (soc == null) return false
         val upper = soc.uppercase()
@@ -78,7 +97,7 @@ public object DefaultTierPolicy : TierPolicy {
     }
 
     private fun decideIos(signals: DeviceSignals, t: IosThresholds): TierDecision {
-        val ram = signals.totalRamBytes?.let { ramClassGb(it) }
+        val ram = ramClassOrNull(signals.totalRamBytes)
             ?: return TierDecision(DeviceTier.Mid, TierReason.Heuristic(null, "no-signals"))
         return when {
             ram <= t.lowMaxRamGb -> TierDecision(DeviceTier.Low, TierReason.Heuristic(ram, "ram"))

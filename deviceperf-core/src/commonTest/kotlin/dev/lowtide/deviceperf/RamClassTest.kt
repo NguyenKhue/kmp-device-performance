@@ -12,4 +12,11 @@ class RamClassTest {
     @Test fun exact4_is4() = assertEquals(4, ramClassGb(gib(4.0)))
     @Test fun under1_is1() = assertEquals(1, ramClassGb(gib(0.9)))
     @Test fun big30_is30() = assertEquals(30, ramClassGb(gib(30.0)))
+
+    @Test fun reported11_is12() = assertEquals(12, ramClassGb(gib(11.0)))
+    @Test fun reported13_is16() = assertEquals(16, ramClassGb(gib(13.0)))
+    @Test fun reported14_is16() = assertEquals(16, ramClassGb(gib(14.0)))
+    @Test fun reported17_is24() = assertEquals(24, ramClassGb(gib(17.0)))
+    @Test fun reported22_is24() = assertEquals(24, ramClassGb(gib(22.0)))
+    @Test fun reported24_5_isCeiled25() = assertEquals(25, ramClassGb(gib(24.5)))
 }
