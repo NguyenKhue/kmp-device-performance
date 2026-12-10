@@ -7,12 +7,15 @@ import dev.lowtide.deviceperf.DeviceTier
 import dev.lowtide.deviceperf.MediaPerformanceClassSource
 import dev.lowtide.deviceperf.Platform
 import dev.lowtide.deviceperf.TierConfig
-import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Reads one snapshot of the device's signals. */
@@ -24,9 +27,8 @@ internal fun interface SignalReader {
  * Remembers the media performance class the platform reported, so an app that only ever gets a
  * late answer does not have to ask again on the next launch.
  *
- * [buildKey] identifies the app build the value was read on: a class cached by an older build may
- * belong to a device that has been upgraded since, so implementations should key on it and forget
- * anything stored under a different key.
+ * [buildKey] identifies the OS build the value was read on (Android `Build.FINGERPRINT`), not the
+ * app build: the class can change when the OS is upgraded, but not when the app is updated.
  */
 internal interface MpcStore {
     fun get(buildKey: String): Int?
@@ -47,8 +49,12 @@ internal object NoMpcStore : MpcStore {
  * The profile is computed at most once: the first caller reads the signals, decides and stores the
  * result with a compare-and-set; later callers — including concurrent ones — get that same
  * instance back. When the media performance class is not in the signals yet, it is merged in from
- * the store or from [mpcSource], whichever is higher. A class already in the store is used without
- * asking the source again, so per build the slow source is asked at most once.
+ * the store or from the one shared fetch of [mpcSource].
+ *
+ * That fetch runs at most once per classifier, in [scope]: [profileNow] starts it and never waits
+ * for it, [profile] joins it and waits for its answer at most [TierConfig.asyncTimeout]. Waiting
+ * never cancels the fetch, so a late answer is stored for the next launch and never changes the
+ * memo of this one.
  *
  * `reader.read()` and [store] may throw; the engine treats that as "no signals" and still answers
  * [DeviceTier.Mid]. [platform] is only used for that fallback, when nothing could be read.
@@ -66,8 +72,8 @@ internal class DefaultDeviceClassifier(
 
     private val memo = AtomicReference<DeviceProfile?>(null)
 
-    /** Guards the one background fetch: a second [profileNow] must not start another. */
-    private val backgroundFetchStarted = AtomicBoolean(false)
+    /** The one slow-MPC fetch of this classifier, started by whichever caller needs it first. */
+    private val sharedFetch = AtomicReference<Deferred<Int?>?>(null)
 
     override suspend fun classify(): DeviceTier = profile().tier
 
@@ -75,19 +81,70 @@ internal class DefaultDeviceClassifier(
         memo.load()?.let { return it }
         val stored = storedMpc()
         val profile = storeIfAbsent(compute(staticSignals(), stored))
-        fetchMpcInBackground(stored)
+        if (stored == null) startFetch()
         return profile
     }
 
     override suspend fun profile(): DeviceProfile {
         memo.load()?.let { return it }
-        // The slow source is asked once per build: a cached class decides on its own.
         val stored = storedMpc()
         if (stored != null) return storeIfAbsent(compute(staticSignals(), stored))
-        val fetched = awaitedMpc()
-        if (fetched != null) storeMpc(fetched)
+        val fetched = if (mpcSource == null) {
+            null
+        } else {
+            withTimeoutOrNull(config.asyncTimeout) { awaitFetch() }
+        }
         return storeIfAbsent(compute(staticSignals(), fetched))
     }
+
+    /**
+     * Starts the shared fetch, or joins the one already running. The fetch lives in [scope], not
+     * in the caller's coroutine: a caller that stops waiting leaves it running, and it is asked at
+     * most once because only the winner of the compare-and-set starts its coroutine.
+     */
+    private fun startFetch(): Deferred<Int?>? {
+        val source = mpcSource ?: return null
+        sharedFetch.load()?.let { return it }
+        val candidate = scope.async(start = CoroutineStart.LAZY) {
+            val answer = callSource(source)
+            if (answer != null) storeMpc(answer)
+            answer
+        }
+        if (sharedFetch.compareAndSet(null, candidate)) {
+            candidate.start()
+            return candidate
+        }
+        // Another caller won: this one never called the source, so dropping it is free.
+        candidate.cancel()
+        return sharedFetch.load()
+    }
+
+    /** Waits for the shared fetch, treating a failed or abandoned fetch as "unknown". */
+    private suspend fun awaitFetch(): Int? =
+        try {
+            startFetch()?.await()
+        } catch (e: CancellationException) {
+            // Only a cancellation of *this* coroutine (a timeout, a dead caller) is rethrown;
+            // a fetch that was cancelled for its own reasons just answers "unknown".
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * The source's answer, or null when it failed or was cancelled on its own (Play services
+     * cancels its tasks, and that must not reach the caller).
+     */
+    private suspend fun callSource(source: MediaPerformanceClassSource): Int? =
+        try {
+            source.mediaPerformanceClass()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (e: Exception) {
+            null
+        }
 
     /**
      * The first writer wins, so concurrent callers all end up with the one profile; whoever loses
@@ -96,7 +153,7 @@ internal class DefaultDeviceClassifier(
     private fun storeIfAbsent(profile: DeviceProfile): DeviceProfile =
         if (memo.compareAndSet(null, profile)) profile else memo.load() ?: profile
 
-    /** Merge the class into the signals, then decide. A zero or missing class changes nothing. */
+    /** Merge the class into the signals, then decide. A non-positive class changes nothing. */
     private fun compute(signals: DeviceSignals, extraMpc: Int?): DeviceProfile {
         val merged = mergeMpc(signals, extraMpc)
         val decision = config.policy.decide(merged, config)
@@ -116,48 +173,13 @@ internal class DefaultDeviceClassifier(
     }
 
     /**
-     * Waits for the class, at most [TierConfig.asyncTimeout]; a slow or broken source answers null.
+     * Nothing public may throw: an old platform can be missing the very field a reader reads, so
+     * even an [Error] from `read()` falls back to the no-signals profile.
      */
-    private suspend fun awaitedMpc(): Int? {
-        val source = mpcSource ?: return null
-        return withTimeoutOrNull(config.asyncTimeout) {
-            try {
-                source.mediaPerformanceClass()
-            } catch (e: CancellationException) {
-                // The caller was cancelled: that has to reach them. Our own timeout is turned
-                // into null by withTimeoutOrNull itself.
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-        }
-    }
-
-    /**
-     * Fills the store for the next call once: no source, an already cached class, or a fetch that
-     * was started before all stop it. Whatever the source answers only lands in the store — the
-     * memo is already decided and must not change.
-     */
-    private fun fetchMpcInBackground(stored: Int?) {
-        val source = mpcSource ?: return
-        if (stored != null) return
-        if (!backgroundFetchStarted.compareAndSet(false, true)) return
-        scope.launch {
-            val fetched = try {
-                source.mediaPerformanceClass()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-            if (fetched != null) storeMpc(fetched)
-        }
-    }
-
     private fun staticSignals(): DeviceSignals =
         try {
             reader.read()
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             fallbackSignals()
         }
 
@@ -182,11 +204,13 @@ internal class DefaultDeviceClassifier(
             null
         }
 
-    /** Caches a real answer, including a `0` ("this device has no class"); ignores negatives. */
+    /**
+     * Caches the answer, so the next launch does not wait for the source again. A non-positive
+     * answer means "this device has no class" and is stored as `0`.
+     */
     private fun storeMpc(mpc: Int) {
-        if (mpc < 0) return
         try {
-            store.put(buildKey, mpc)
+            store.put(buildKey, mpc.coerceAtLeast(0))
         } catch (e: Exception) {
             // Losing the cache only costs a second read on the next launch.
         }
