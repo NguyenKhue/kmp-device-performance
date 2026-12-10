@@ -41,7 +41,7 @@ public class PlayServicesMpcSource(context: Context) : MediaPerformanceClassSour
         } catch (throwable: Throwable) {
             // Throwable, not Exception: a device with no Play services, or one with a Play
             // services too old to hold this class, throws Errors such as NoClassDefFoundError out
-            // of the client lookup, and the library's engine only catches Exception.
+            // of the client lookup; answering null keeps that inside this source.
             null
         }
 }

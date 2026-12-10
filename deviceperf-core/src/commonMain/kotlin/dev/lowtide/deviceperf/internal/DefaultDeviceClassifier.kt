@@ -109,7 +109,9 @@ internal class DefaultDeviceClassifier(
             val staticProfile = compute(signals, null)
             // Nothing slow can be added, so there is nothing to wait for.
             if (mpcSource == null) return@withContext storeIfAbsent(staticProfile)
-            if (decidedWithoutClass(staticProfile.reason)) {
+            // Only the built-in rules are known to settle these reasons without the class; a
+            // custom policy may read the class behind any reason, so it always gets to wait.
+            if (config.policy === DefaultTierPolicy && decidedWithoutClass(staticProfile.reason)) {
                 // The source cannot change this answer either; start it anyway, so its answer is
                 // cached for the next launch.
                 startFetch()
