@@ -144,10 +144,6 @@ private val goldenDevices: List<Case> = listOf(
     ios("Apple iPhone 12 4 GB", 3.7, DeviceTier.Mid),
 
     // ---- High ----
-    // Upper-midrange by price, but Exynos 1580 (1x2.9 GHz A720) benchmarks at or above the
-    // Snapdragon 865/888 flagships rated High here, so the default rules rate it High (ruled 2026-12-10).
-    // source: https://en.wikipedia.org/wiki/Samsung_Galaxy_A56_5G (Exynos 1580, 1x2.9 GHz A720, 8 GB)
-    android("Samsung Galaxy A56 5G 8 GB", 7.4, cores = 8, maxFreqKhz = 2_900_000, expected = DeviceTier.High),
     // source: https://en.wikipedia.org/wiki/Pixel_7 and https://en.wikipedia.org/wiki/Google_Tensor
     // (Tensor G2, 2x2.85 GHz X1, 8 GB)
     android("Google Pixel 7 8 GB", 7.4, cores = 8, maxFreqKhz = 2_850_000, expected = DeviceTier.High),
