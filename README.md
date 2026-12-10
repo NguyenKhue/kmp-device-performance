@@ -67,21 +67,36 @@ val profile = classifier.profileNow() // immediate; slow signals reach the next 
 ### iOS
 
 ```kotlin
-import androidx.compose.ui.window.ComposeUIViewController
 import dev.lowtide.deviceperf.DevicePerformance
 import dev.lowtide.deviceperf.create
-import dev.lowtide.deviceperf.sample.SampleApp
-import platform.UIKit.UIViewController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
-// iosMain
+// iosMain: one classifier for the process, created on first use.
 private val classifier by lazy { DevicePerformance.create() }
 
-fun MainViewController(): UIViewController =
-    ComposeUIViewController { SampleApp(classifier) }
+// The recommended first call: profile() reads the device on Dispatchers.Default, so it is safe
+// from the main thread. There is nothing slow to wait for on iOS, so it answers at once.
+fun startTuning(scope: CoroutineScope) {
+    scope.launch {
+        val profile = classifier.profile()
+        // scale images, preloads and cache budgets from profile.tier
+    }
+}
+
+// Synchronous alternative: reads on the caller's thread and never waits.
+fun tuneNow() {
+    val profile = classifier.profileNow()
+}
 ```
 
 iOS has no media performance class and nothing slow to fetch, so `profile()` answers as soon as
 the static signals are read.
+
+In the iOS Simulator `NSProcessInfo.physicalMemory` reports the host Mac's RAM, so the simulator
+usually rates `High` whatever device it emulates. To exercise the other tiers, force one in the
+config: `TierConfig(overrides = mapOf("iPhone15,2" to DeviceTier.Mid))` — the key is the model the
+device (or simulator) reports, `hw.machine` in the signals table below.
 
 ### Common code
 
@@ -101,8 +116,13 @@ suspend fun tune(classifier: DeviceClassifier) {
 
 ### Optional: Play services
 
+Android only — the artifact has no iOS target, so declare it in `androidMain`:
+
 ```kotlin
-implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0")
+// build.gradle.kts
+androidMain.dependencies {
+    implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0")
+}
 ```
 
 ```kotlin
@@ -209,11 +229,16 @@ val config = TierConfig(policy = policy)
 
 ## Threading
 
-The first `profile()` (or `profileNow()`) reads sysfs and `SharedPreferences` on the calling
-thread — a one-time cost of a few milliseconds. Apps that care about their startup budget can call
-it off the main thread, for example `classifier.profile()` from a coroutine (the recommended first
-call) or `withContext(Dispatchers.Default) { classifier.profileNow() }`. Waiters on the slow Play
-services fetch never block a thread: it runs once on `Dispatchers.IO` in the library's own scope.
+`profile()` is main-safe: it reads `SharedPreferences` and sysfs on a background dispatcher
+(`Dispatchers.IO` on Android, `Dispatchers.Default` on iOS), decides there, and only then returns
+to the caller. So the recommended first call can be made straight from a coroutine that runs on the
+main thread — `lifecycleScope`, `LaunchedEffect`, a ViewModel's `viewModelScope`: the first read
+still happens off that thread. Waiters on the slow Play services fetch never block a thread
+either: it runs once on `Dispatchers.IO` in the library's own scope.
+
+`profileNow()` is synchronous by design and cannot dispatch, so it reads on the caller's thread —
+a one-time cost of a few milliseconds. Apps that care about their startup budget can wrap it in
+`withContext(Dispatchers.Default) { classifier.profileNow() }`.
 
 ## Build
 

@@ -3,11 +3,16 @@ package dev.lowtide.deviceperf
 import dev.lowtide.deviceperf.internal.DefaultDeviceClassifier
 import dev.lowtide.deviceperf.internal.MpcStore
 import dev.lowtide.deviceperf.internal.SignalReader
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -105,12 +110,40 @@ private class AwaitingMpcSource(private val answer: CompletableDeferred<Int?>) :
     }
 }
 
+/**
+ * Counts how often the classifier hands work to the read dispatcher, so a test can prove that
+ * `profile()` really read off the calling context. Everything is delegated, so the test scheduler
+ * still owns the work and virtual time keeps working.
+ */
+private class CountingDispatcher(
+    private val delegate: CoroutineDispatcher,
+) : CoroutineDispatcher() {
+    var dispatches: Int = 0
+        private set
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        dispatches++
+        delegate.dispatch(context, block)
+    }
+
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean =
+        delegate.isDispatchNeeded(context)
+}
+
+/**
+ * The dispatcher the classifier reads on. The test's own dispatcher keeps `withContext` inside
+ * `profile()` on the test scheduler, so virtual time (and the fetch timeout) still works.
+ */
+private fun readDispatcherOf(scope: CoroutineScope): CoroutineDispatcher =
+    scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher ?: Dispatchers.Default
+
 private fun newClassifier(
     scope: CoroutineScope,
     reader: SignalReader = FakeSignalReader { androidSignals() },
     mpcSource: MediaPerformanceClassSource? = null,
     store: MpcStore = FakeMpcStore(),
     config: TierConfig = TierConfig(),
+    readDispatcher: CoroutineDispatcher = readDispatcherOf(scope),
 ): DefaultDeviceClassifier = DefaultDeviceClassifier(
     reader = reader,
     config = config,
@@ -119,6 +152,7 @@ private fun newClassifier(
     buildKey = BUILD_KEY,
     scope = scope,
     platform = Platform.Android,
+    readDispatcher = readDispatcher,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class) // advanceUntilIdle, runCurrent
@@ -348,5 +382,73 @@ class DefaultDeviceClassifierTest {
             TierReason.Heuristic(ramClassGb = null, limitedBy = "no-signals"),
             profile.reason,
         )
+    }
+
+    @Test
+    fun profile_readsSignalsOnReadDispatcher() = runTest(StandardTestDispatcher()) {
+        val readDispatcher = CountingDispatcher(StandardTestDispatcher(testScheduler, "read"))
+        var dispatchesAtRead = 0
+        val reader = FakeSignalReader {
+            dispatchesAtRead = readDispatcher.dispatches
+            androidSignals()
+        }
+        val classifier = newClassifier(
+            scope = this,
+            reader = reader,
+            readDispatcher = readDispatcher,
+        )
+
+        val profile = classifier.profile()
+
+        assertTrue(readDispatcher.dispatches > 0, "profile() must dispatch its read")
+        assertTrue(dispatchesAtRead > 0, "the reader must run on the read dispatcher")
+        assertEquals(1, reader.calls)
+        assertEquals(DeviceTier.Mid, profile.tier)
+        assertEquals(TierReason.Heuristic(ramClassGb = 6, limitedBy = "ram"), profile.reason)
+    }
+
+    @Test
+    fun throwingPolicy_fallsBackToDefaultRules() = runTest(StandardTestDispatcher()) {
+        val failingPolicy = TierPolicy { _, _ -> throw IllegalStateException("bad policy") }
+        val classifier = newClassifier(
+            scope = this,
+            config = TierConfig(policy = failingPolicy),
+        )
+
+        val profile = classifier.profileNow()
+
+        assertEquals(DeviceTier.Mid, profile.tier)
+        assertEquals(TierReason.Heuristic(ramClassGb = 6, limitedBy = "ram"), profile.reason)
+    }
+
+    @Test
+    fun profile_buildMpcPositive_doesNotWaitForSource() = runTest(StandardTestDispatcher()) {
+        val store = FakeMpcStore()
+        val neverAnswered = CompletableDeferred<Int?>()
+        val source = AwaitingMpcSource(neverAnswered)
+        val reader = FakeSignalReader { androidSignals(mediaPerformanceClass = 33) }
+        // A scope of its own, so a fetch that never answers does not keep the test scope alive.
+        val fetchScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val classifier = newClassifier(
+            scope = fetchScope,
+            reader = reader,
+            mpcSource = source,
+            store = store,
+            readDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val profile = classifier.profile()
+
+        // The build's own class already decides the tier, so nobody waits for the source: no
+        // virtual time has passed, and the source has not been given the chance to answer.
+        assertEquals(DeviceTier.High, profile.tier)
+        assertEquals(TierReason.MediaPerformanceClass(33), profile.reason)
+        assertEquals(0L, testScheduler.currentTime)
+
+        // The fetch still started all the same, so its answer is cached for the next launch.
+        neverAnswered.complete(33)
+        advanceUntilIdle()
+        assertEquals(33, store.get(BUILD_KEY))
+        assertEquals(1, source.calls)
     }
 }

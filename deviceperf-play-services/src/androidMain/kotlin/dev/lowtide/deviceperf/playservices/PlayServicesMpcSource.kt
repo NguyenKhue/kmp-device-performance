@@ -11,10 +11,11 @@ import kotlinx.coroutines.tasks.await
 /**
  * Reads the media performance class from Google Play services.
  *
- * Play services answers the class with a `Task`, so the answer comes back on a later main thread
- * turn and the read is `suspend`. Use this when the app ships Play services and wants the class on
- * a device whose own `Build.VERSION.MEDIA_PERFORMANCE_CLASS` is too old to report it; it only adds
- * value next to a platform source, so the caller should combine the two.
+ * Play services answers the class with a `Task`, so the read is `suspend` and returns whenever the
+ * task does; `await` resumes on the caller's dispatcher. Use this when the app ships Play services
+ * and wants the class on a device whose own `Build.VERSION.MEDIA_PERFORMANCE_CLASS` is too old to
+ * report it: the classifier keeps the higher of the two, so this source only has to report what it
+ * knows and the engine merges it with the build's own answer.
  *
  * It answers `null` when the class is unknown *and* when Play services is missing, too old or
  * failing. This source is optional and never a reason to fail a classification: a device without
