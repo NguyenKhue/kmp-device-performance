@@ -1,74 +1,149 @@
-# kmp-device-performance — device tiering for Kotlin Multiplatform (Android + iOS)
+# kmp-device-performance
 
-Classifies a device as `Low`, `Mid` or `High` from the hardware signals it reports (RAM, CPU,
-SoC, media performance class), so an app can scale image sizes, animations, preloading and cache
-budgets to the device it runs on. The result comes with the raw signals and the reason behind it,
-for logging and debugging.
+[![CI](https://github.com/NguyenKhue/kmp-device-performance/actions/workflows/ci.yml/badge.svg)](https://github.com/NguyenKhue/kmp-device-performance/actions/workflows/ci.yml)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?logo=kotlin&logoColor=white)
+![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS-lightgrey)
+![minSdk](https://img.shields.io/badge/minSdk-24-3DDC84?logo=android&logoColor=white)
 
-| Module | What it is |
-|---|---|
-| `dev.lowtide.deviceperf:deviceperf-core` | `DeviceClassifier` → `DeviceTier` (`Low` / `Mid` / `High`), plus the signals and reason it decided from. No Compose, no Play services. |
-| `dev.lowtide.deviceperf:deviceperf-play-services` | Android-only, optional: reads the media performance class from Google Play services. |
-| `sample/` (not published) | Compose Multiplatform example app: `sample/shared` (screen), `sample/androidApp`, `sample/iosApp` (Xcode). Shows the real tier, the reason and every signal. |
-
-Published to GitHub Packages (`lowtide-club/kmp-device-performance`) by pushing a
-tag `v<version>` matching `version` in `build.gradle.kts`.
-
-## Usage
-
-Create one classifier and share it: it remembers the profile it computed, so a second instance
-would read the device twice. Creating it is cheap and does no I/O; the read happens on the first
-`profileNow()` or `profile()` call.
+**Device tiering for Kotlin Multiplatform.** It classifies the phone your app runs on as `Low`,
+`Mid` or `High` from the hardware it reports: RAM, CPU, SoC and the Android media performance
+class. Use the tier to scale image sizes, animations, preloading and cache budgets to the
+device. Every result comes with the raw signals and the reason it was decided, ready to log.
 
 ```kotlin
-implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0")
+val profile = classifier.profile()
+profile.tier     // Low
+profile.reason   // Heuristic(ramClassGb=4, limitedBy=ram)
+profile.signals  // RAM, CPU cores and frequency, SoC, media performance class, model, OS
 ```
+
+## Contents
+
+- [Features](#features)
+- [Modules](#modules)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [`profile()` or `profileNow()`](#profile-or-profilenow)
+- [How a tier is decided](#how-a-tier-is-decided)
+- [Signals](#signals)
+- [Tuning the rules](#tuning-the-rules)
+- [Threading and performance](#threading-and-performance)
+- [Known limits](#known-limits)
+- [Sample app](#sample-app)
+- [Building from source](#building-from-source)
+- [Releasing](#releasing)
+
+## Features
+
+- **One API on Android and iOS**: `DeviceClassifier` returns a `DeviceTier`, or a
+  `DeviceProfile` that also carries the signals and the `TierReason` behind the tier.
+- **Explainable**: the reason says whether an override, the low-RAM flag, the media performance
+  class or a threshold decided, and which signal held the device back (`ram`, `cpu-freq`, …).
+- **Never throws, never hangs**: a signal the platform cannot provide is `null`, and the classifier
+  still answers. The only slow signal, Play services, is waited for at most a configurable timeout.
+- **Main-safe**: `profile()` reads the device on a background dispatcher.
+- **Cheap**: the device is read once per classifier; later calls return the remembered profile in
+  nanoseconds.
+- **Tunable without a release**: thresholds, a low-end SoC list and per-model or per-SoC
+  overrides live in `TierConfig`, and a custom `TierPolicy` can replace the rules entirely.
+- **Small**: `deviceperf-core` depends only on `kotlinx-coroutines-core`, with no Compose and no
+  Play services. The Play services source is a separate, optional, Android-only artifact.
+
+## Modules
+
+| Artifact | Platforms | What it is |
+|---|---|---|
+| `dev.lowtide.deviceperf:deviceperf-core` | Android, iOS | The classifier, the default rules and the platform signal readers. |
+| `dev.lowtide.deviceperf:deviceperf-play-services` | Android | Optional: reads the media performance class from Google Play services, for devices whose build does not report it. |
+| `sample/` (not published) | Android, iOS | A Compose Multiplatform app that shows the real tier, the reason and every signal. |
+
+Requirements: Android minSdk 24; iOS targets `iosArm64` and `iosSimulatorArm64`. The library is
+built with Kotlin 2.5.0 and kotlinx-coroutines 1.11.0.
+
+## Installation
+
+The artifacts are published to GitHub Packages. GitHub Packages asks for credentials even to read
+a public package, so the build needs a GitHub token with the `read:packages` scope.
+
+**1. Add the repository** in `settings.gradle.kts`, next to your existing repositories:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://maven.pkg.github.com/NguyenKhue/kmp-device-performance") {
+            credentials {
+                username = providers.gradleProperty("gpr.user").orNull
+                password = providers.gradleProperty("gpr.key").orNull
+            }
+            content { includeGroup("dev.lowtide.deviceperf") }
+        }
+    }
+}
+```
+
+**2. Put the credentials in `~/.gradle/gradle.properties`**, never in the repository:
+
+```properties
+gpr.user=<your GitHub login>
+gpr.key=<classic personal access token with read:packages>
+```
+
+GitHub Packages' Maven registry accepts classic tokens only.
+
+**3. Add the dependencies** in your KMP module:
+
+```kotlin
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0")
+        }
+        // Optional, Android only: the artifact has no iOS target.
+        androidMain.dependencies {
+            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0")
+        }
+    }
+}
+```
+
+## Quick start
+
+Create **one** classifier per process and share it. It remembers the profile it computed, so a
+second instance would read the device a second time. Creating one is cheap and does no I/O; the
+device is read on the first `profile()` or `profileNow()` call.
 
 ### Android
 
 ```kotlin
+import android.app.Application
 import dev.lowtide.deviceperf.DeviceClassifier
 import dev.lowtide.deviceperf.DevicePerformance
 import dev.lowtide.deviceperf.create
 import dev.lowtide.deviceperf.playservices.PlayServicesMpcSource
 
-// In an Application (or wherever the app keeps its singletons):
-val classifier: DeviceClassifier = DevicePerformance.create(
-    context = this,
-    mpcSource = PlayServicesMpcSource(this), // omit if the app does not ship Play services
-)
-```
-
-`profile()` (suspend) is the recommended first call: it waits up to `TierConfig.asyncTimeout` for
-the slow signals, so the media performance class from Play services is already part of the profile
-it returns.
-
-```kotlin
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
-
-// Any coroutine works; lifecycleScope just ties this one to the screen's lifetime.
-lifecycleScope.launch {
-    val profile = classifier.profile() // at most TierConfig.asyncTimeout, 2 s by default
+class App : Application() {
+    val classifier: DeviceClassifier by lazy {
+        DevicePerformance.create(
+            context = this,
+            mpcSource = PlayServicesMpcSource(this), // omit if the app does not ship Play services
+        )
+    }
 }
 ```
 
-`profileNow()` is the synchronous alternative: it never waits and answers from the signals
-available right now, so no coroutine is needed. But it must not be called first when the slow class
-matters. A classifier remembers the profile it computed, so calling `profileNow()` first makes that
-profile the process's answer: the slow class is not part of it and is only used from the next launch
-(the fetch runs in the background and its answer is cached), and a later `profile()` on the same
-classifier returns the same instance at once.
-
-The cached class belongs to the OS build. A cached positive class is final until the next OS
-update; a cached `0` ("no class") is used at once, and `profile()` also asks again in the background
-on each launch, because a Play services update can change that answer without an OS update.
-`profileNow()` does not re-ask a cached `0` itself, since starting the background fetch costs a few
-milliseconds on the caller's thread in a fresh process: the first `profile()` call after it does, even
-though that call answers with the profile `profileNow()` already returned.
-
 ```kotlin
-val profile = classifier.profileNow() // immediate; slow signals reach the next launch
+import androidx.lifecycle.lifecycleScope
+import dev.lowtide.deviceperf.DeviceTier
+import kotlinx.coroutines.launch
+
+lifecycleScope.launch {
+    // Waits for Play services at most TierConfig.asyncTimeout (2 s by default).
+    val profile = classifier.profile()
+    val maxImageSize = if (profile.tier == DeviceTier.Low) 720 else 1440
+    Log.i("Perf", "tier=${profile.tier} reason=${profile.reason}")
+}
 ```
 
 ### iOS
@@ -82,32 +157,15 @@ import kotlinx.coroutines.launch
 // iosMain: one classifier for the process, created on first use.
 private val classifier by lazy { DevicePerformance.create() }
 
-// The recommended first call: profile() reads the device on Dispatchers.Default, so it is safe
-// from the main thread. There is nothing slow to wait for on iOS, so it answers at once.
 fun startTuning(scope: CoroutineScope) {
     scope.launch {
-        val profile = classifier.profile()
+        val profile = classifier.profile() // reads on Dispatchers.Default; nothing slow to wait for
         // scale images, preloads and cache budgets from profile.tier
     }
 }
-
-// Synchronous alternative: reads on the caller's thread and never waits.
-fun tuneNow() {
-    val profile = classifier.profileNow()
-}
 ```
 
-iOS has no media performance class and nothing slow to fetch, so `profile()` answers as soon as
-the static signals are read.
-
-In the iOS Simulator `NSProcessInfo.physicalMemory` reports the host Mac's RAM, so the simulator
-usually rates `High` whatever device it emulates. To exercise the other tiers, force one in the
-config: `TierConfig(overrides = mapOf("iPhone15,2" to DeviceTier.Mid))` — the key is the model the
-device (or simulator) reports, `hw.machine` in the signals table below.
-
 ### Common code
-
-`classify()` is `suspend` (like `profile()`), so call it from a suspend function or a coroutine:
 
 ```kotlin
 import dev.lowtide.deviceperf.DeviceClassifier
@@ -121,82 +179,76 @@ suspend fun tune(classifier: DeviceClassifier) {
 }
 ```
 
-### Optional: Play services
+`DeviceTier` is ordered `Low < Mid < High`, so comparisons such as `tier <= DeviceTier.Mid` work.
 
-Android only — the artifact has no iOS target, so declare it in `androidMain`:
+## `profile()` or `profileNow()`
 
-```kotlin
-// build.gradle.kts
-androidMain.dependencies {
-    implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0")
-}
-```
+| | `profile()` / `classify()` | `profileNow()` |
+|---|---|---|
+| Kind | `suspend` | synchronous |
+| Reads the device on | a background dispatcher | the caller's thread |
+| Waits for Play services | up to `TierConfig.asyncTimeout` | never |
+| Use it | as the first call, from any coroutine | when there is no coroutine, or the answer is needed this instant |
 
-```kotlin
-import android.content.Context
-import dev.lowtide.deviceperf.DeviceClassifier
-import dev.lowtide.deviceperf.DevicePerformance
-import dev.lowtide.deviceperf.create
-import dev.lowtide.deviceperf.playservices.PlayServicesMpcSource
+Every call on a classifier returns the **same** profile: whichever call runs first decides it. So if
+`profileNow()` runs first, the Play services answer is not part of this launch's profile. The fetch
+still runs in the background, and its answer is cached for the next launch.
 
-val classifier: DeviceClassifier = DevicePerformance.create(
-    context = context,
-    mpcSource = PlayServicesMpcSource(context),
-)
-```
+**Cache rule.** The class Play services reports is cached in `SharedPreferences` under the OS build
+(`Build.FINGERPRINT`):
 
-The module adds value next to the platform's own `Build.VERSION.MEDIA_PERFORMANCE_CLASS`: it can
-answer on devices whose build does not report the class. It answers `null` when Play services is
-missing, too old or failing — that is not an error, the library then classifies with the remaining
-signals. The fetched class is cached in `SharedPreferences` under the OS build, so later launches
-do not ask again until the OS changes; a cached "no class" is the exception, see the cache rule above. The library keeps the higher of the build's own class and the fetched one.
+- A positive class is final until the next OS update and is not asked for again.
+- A cached `0` ("this device has no class") is used at once, and `profile()` asks again in the
+  background, because a Play services update can change that answer without an OS update.
+  `profileNow()` leaves that re-ask to the next `profile()` call, so it does not start the
+  coroutine machinery on the caller's thread.
+
+## How a tier is decided
+
+Overrides come first, then the platform's own verdicts, then thresholds:
+
+1. **Overrides**: `TierConfig.overrides[deviceModel]`, then `overrides["soc:<SoC model>"]`. An
+   app-supplied exact match wins, reported as `TierReason.Override`.
+2. **Android verdicts**: the low-RAM flag gives `Low`; a media performance class above zero gives
+   `High`.
+3. **Android thresholds** (defaults):
+   - `Low` if the RAM class is ≤ 4 GB, there are ≤ 4 CPU cores, the max CPU frequency is below
+     2.0 GHz, or the SoC is on the low-end list.
+   - `High` if the RAM class is ≥ 8 GB **and** the max CPU frequency is ≥ 2.84 GHz.
+   - Otherwise `Mid`. An unreadable RAM size or CPU frequency never produces `High`: the device
+     lands in `Mid` unless another signal already made it `Low`.
+4. **iOS thresholds** (defaults): `Low` if the RAM class is ≤ 3 GB, `High` if it is ≥ 6 GB,
+   otherwise `Mid`.
+
+**RAM class.** A phone reports less RAM than it is sold with (an 8 GB phone reports about 7.4 GiB),
+so the reported size is rounded **up** to the nearest marketed size: 1, 2, 3, 4, 6, 8, 10, 12, 16 or
+24 GB (3.54 → 4, 6.98 → 8, 13 → 16). That number is `ramClassGb` in the reason.
+
+**Low-end SoCs.** The default list is `MT6761`, `MT6762`, `MT6765`, `SDM439`, `SDM450`, `MSM8917`,
+`MSM8937` and `MSM8953`. Matching ignores case and accepts a variant suffix (`MT6765V/CB` matches
+`MT6765`), but not more digits (`MT67650` does not). `Build.SOC_MODEL` exists only on API 31+, so
+on older devices this check never matches. The list is a starting point, not an exhaustive one.
 
 ## Signals
 
-Any signal the platform cannot provide is `null`, and the classifier still answers a tier.
+Any signal the platform cannot provide is `null`.
 
 | Signal | Android | iOS |
 |---|---|---|
 | Total RAM | `ActivityManager.MemoryInfo.totalMem` | `NSProcessInfo.physicalMemory` |
-| CPU cores | the larger of `Runtime.availableProcessors()` and the cores in `/sys/devices/system/cpu/present`, so cores that are offline at the moment still count | `NSProcessInfo.activeProcessorCount` |
-| Max CPU frequency | highest `cpuinfo_max_freq` of the cpufreq clusters (`cpufreq/policy*`), or of every present core on kernels without them; a reading below 300 MHz counts as unreadable (the Android emulator reports 2 kHz), so the frequency is then `null`. A cluster whose cores are all offline cannot be read | not exposed, always `null` |
-| Low-RAM device | `ActivityManager.isLowRamDevice` | always `null` |
-| Media performance class | `Build.VERSION.MEDIA_PERFORMANCE_CLASS` (API 31+, else `0`), or Play services | always `null` |
-| SoC model | `Build.SOC_MODEL` (API 31+) | always `null` |
-| Device model | `Build.MODEL` | `hw.machine`, e.g. `iPhone14,2` (a simulator reports the model it emulates) |
+| CPU cores | the larger of `Runtime.availableProcessors()` and the cores listed in `/sys/devices/system/cpu/present`, so cores that are offline at the moment still count | `NSProcessInfo.activeProcessorCount` |
+| Max CPU frequency | the highest `cpuinfo_max_freq` of the cpufreq clusters (`cpufreq/policy*`), or of every present core on kernels without them. A reading below 300 MHz counts as unreadable (the Android emulator reports 2 kHz) | `null` (not exposed) |
+| Low-RAM device | `ActivityManager.isLowRamDevice` | `null` |
+| Media performance class | `Build.VERSION.MEDIA_PERFORMANCE_CLASS` (API 31+, else `0`), or Play services, whichever is higher | `null` |
+| SoC model | `Build.SOC_MODEL` (API 31+) | `null` |
+| Device model | `Build.MODEL` | `hw.machine`, e.g. `iPhone14,2` |
 | Manufacturer | `Build.MANUFACTURER` | `Apple` |
 | OS version | `Build.VERSION.RELEASE` | `NSProcessInfo.operatingSystemVersion` |
 
-The reported RAM is lower than the marketed size (an 8 GB phone reports about 7.4 GiB), so the
-policy rounds it **up** to the nearest marketed class: 1, 2, 3, 4, 6, 8, 10, 12, 16 or 24 GB
-(3.54 → 4, 6.98 → 8, 13 → 16). That value is the *RAM class* in the reason.
+## Tuning the rules
 
-## How it decides
-
-Every device gets a tier: overrides first, then the platform's own verdicts, then thresholds.
-
-1. `TierConfig.overrides[deviceModel]`, then `overrides["soc:<SoC model>"]` — an app-supplied
-   exact match wins and is reported as `TierReason.Override`.
-2. **Android only:** the low-RAM flag → `Low`; a media performance class above zero → `High`.
-3. **Android thresholds** (defaults):
-   - `Low` if RAM class ≤ 4 GB, or ≤ 4 CPU cores, or max CPU frequency < 2.0 GHz, or the SoC is on
-     the known low-end list.
-   - `High` if RAM class ≥ 8 GB **and** max CPU frequency ≥ 2.84 GHz.
-   - Otherwise `Mid`. An unreadable CPU frequency or RAM size never produces `High`; the device
-     lands in `Mid` unless another signal already made it `Low`.
-4. **iOS thresholds** (defaults): `Low` if RAM class ≤ 3 GB, `High` if ≥ 6 GB, otherwise `Mid`.
-
-The low-end SoC list currently holds `MT6761`, `MT6762`, `MT6765`, `SDM439`, `SDM450`, `MSM8917`,
-`MSM8937` and `MSM8953` (matched case-insensitively; only reported on API 31+). It is a starting
-point, not an exhaustive list.
-
-The tier is decided once per classifier: later calls, including `classify()` and `profile()`,
-return the same profile.
-
-## Tuning
-
-The thresholds, the low-end SoC list and per-model/per-SoC overrides are all part of
-`TierConfig`, so a fleet-specific correction does not need a new library release:
+Thresholds, the SoC list, overrides and the Play services timeout are all part of `TierConfig`, so
+a correction for your own fleet does not need a new library release:
 
 ```kotlin
 import dev.lowtide.deviceperf.AndroidThresholds
@@ -209,14 +261,16 @@ val config = TierConfig(
     android = AndroidThresholds(lowMaxRamGb = 4, highMinRamGb = 8, lowMaxCores = 4),
     ios = IosThresholds(lowMaxRamGb = 3, highMinRamGb = 6),
     overrides = mapOf(
-        "Pixel 6" to DeviceTier.High,
-        "soc:MT6765" to DeviceTier.Low,
+        "Pixel 6" to DeviceTier.High,     // by Build.MODEL / hw.machine
+        "soc:MT6765" to DeviceTier.Low,   // by Build.SOC_MODEL
     ),
     asyncTimeout = 2.seconds,
 )
+val classifier = DevicePerformance.create(context, config, PlayServicesMpcSource(context))
 ```
 
-A custom `TierPolicy` replaces the rules entirely:
+A custom `TierPolicy` replaces the rules entirely. It must not throw: a policy that throws is
+replaced by `DefaultTierPolicy` for that decision.
 
 ```kotlin
 import dev.lowtide.deviceperf.DeviceTier
@@ -234,27 +288,58 @@ val policy = TierPolicy { signals, _ ->
 val config = TierConfig(policy = policy)
 ```
 
-## Threading
+## Threading and performance
 
-`profile()` is main-safe: it reads `SharedPreferences` and sysfs on a background dispatcher
-(`Dispatchers.IO` on Android, `Dispatchers.Default` on iOS), decides there, and only then returns
-to the caller. So the recommended first call can be made straight from a coroutine that runs on the
-main thread — `lifecycleScope`, `LaunchedEffect`, a ViewModel's `viewModelScope`: the first read
-still happens off that thread. Waiters on the slow Play services fetch never block a thread
-either: it runs once on `Dispatchers.IO` in the library's own scope.
+`profile()` reads `SharedPreferences` and sysfs on `Dispatchers.IO` on Android and on
+`Dispatchers.Default` on iOS, decides there, and then returns to the caller. It can be called
+straight from `lifecycleScope`, `viewModelScope` or a `LaunchedEffect`. The Play services fetch runs
+once per classifier, in the library's own scope, and never blocks a thread.
 
-`profileNow()` is synchronous by design and cannot dispatch, so it reads on the caller's thread —
-a one-time cost of a few milliseconds. Apps that care about their startup budget can wrap it in
-`withContext(Dispatchers.Default) { classifier.profileNow() }`.
+`profileNow()` cannot dispatch, so it reads on the caller's thread. Apps that watch their startup
+budget can call it as `withContext(Dispatchers.Default) { classifier.profileNow() }`.
 
-## Build
+Measured on a Samsung Galaxy M21 (Exynos 9611, 4 GB, Android 12), with a minified release build:
+
+| Call | Time |
+|---|---|
+| `create()` + `profileNow()`, first call in a fresh process (main thread) | ~9 ms, mostly class loading |
+| `create()` + `profileNow()`, warm | ~1.4 ms |
+| `profile()`, fresh process, class already cached (background) | ~11 ms |
+| `profile()`, fresh process, first Play services call (background) | ~65 ms |
+| Any later call on the same classifier | ~13 ns (`profileNow()`), ~45 ns (`profile()`) |
+
+## Known limits
+
+- **iOS Simulator** reports the host Mac's RAM, so it usually rates `High` whatever device it
+  emulates. To try the other tiers, force one:
+  `TierConfig(overrides = mapOf("iPhone15,2" to DeviceTier.Mid))`.
+- **iOS** has no media performance class, SoC model, CPU frequency or low-RAM flag, so iOS tiers
+  come from RAM (and overrides) alone.
+- **A CPU cluster whose cores are all offline** cannot be read: the kernel refuses to report its
+  frequency. If the big cores are parked when the app starts, the max frequency may be the little
+  cores' frequency.
+- **Play services** answers `null` when it is missing, too old or failing. That is not an error:
+  the device is classified from the other signals.
+
+## Sample app
+
+`sample/` shows the tier, the reason and every signal on a real device.
+
+- Android: `./gradlew :sample:androidApp:installDebug`
+- iOS: open `sample/iosApp/iosApp.xcodeproj` in Xcode, set your team in
+  `sample/iosApp/Configuration/Config.xcconfig`, and run. A build phase builds the `SampleShared`
+  framework with Gradle.
+
+## Building from source
 
 ```bash
-./gradlew build
+./gradlew build                                 # everything, with the tests of both platforms
+./gradlew :deviceperf-core:testAndroidHostTest  # Android host tests
+./gradlew iosSimulatorArm64Test                 # iOS simulator tests (macOS only)
 ```
 
-Android host tests only: `./gradlew testAndroidHostTest`. iOS: `./gradlew iosSimulatorArm64Test`.
+## Releasing
 
-Sample app: `./gradlew :sample:androidApp:installDebug` on Android; on iOS open
-`sample/iosApp/iosApp.xcodeproj` in Xcode and run (its build phase calls Gradle for the
-`SampleShared` framework).
+1. Bump `version` in the root `build.gradle.kts`.
+2. Push a tag `v<version>`. The `Publish` workflow checks that the tag matches the version, runs
+   the tests, and publishes both artifacts to this repository's GitHub Packages.

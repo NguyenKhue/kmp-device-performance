@@ -11,13 +11,13 @@ allprojects {
     version = "0.1.0"
 }
 
-// GitHub Packages, private to lowtide-club. CI publishes with its own GITHUB_TOKEN; a person
-// publishing by hand puts gpr.user / gpr.key in ~/.gradle/gradle.properties. Never in this repo.
+// GitHub Packages of this repository. CI publishes with its own GITHUB_TOKEN; a person publishing
+// by hand puts gpr.user / gpr.key in ~/.gradle/gradle.properties. Never in this repo.
 subprojects {
     plugins.withId("maven-publish") {
         extensions.configure<PublishingExtension> {
             repositories {
-                maven("https://maven.pkg.github.com/lowtide-club/kmp-device-performance") {
+                maven("https://maven.pkg.github.com/NguyenKhue/kmp-device-performance") {
                     name = "GitHubPackages"
                     credentials {
                         username = providers.environmentVariable("GITHUB_ACTOR")
