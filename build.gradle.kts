@@ -16,6 +16,22 @@ allprojects {
 subprojects {
     plugins.withId("maven-publish") {
         extensions.configure<PublishingExtension> {
+            publications.withType<MavenPublication>().configureEach {
+                pom {
+                    name.set(project.name)
+                    description.set("Device tiering (Low / Mid / High) for Kotlin Multiplatform")
+                    url.set("https://github.com/NguyenKhue/kmp-device-performance")
+                    licenses {
+                        license {
+                            name.set("The Apache License, Version 2.0")
+                            url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                        }
+                    }
+                    scm {
+                        url.set("https://github.com/NguyenKhue/kmp-device-performance")
+                    }
+                }
+            }
             repositories {
                 maven("https://maven.pkg.github.com/NguyenKhue/kmp-device-performance") {
                     name = "GitHubPackages"

@@ -4,6 +4,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?logo=kotlin&logoColor=white)
 ![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS-lightgrey)
 ![minSdk](https://img.shields.io/badge/minSdk-24-3DDC84?logo=android&logoColor=white)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 **Device tiering for Kotlin Multiplatform.** It classifies the phone your app runs on as `Low`,
 `Mid` or `High` from the hardware it reports: RAM, CPU, SoC and the Android media performance
@@ -32,6 +33,7 @@ profile.signals  // RAM, CPU cores and frequency, SoC, media performance class, 
 - [Sample app](#sample-app)
 - [Building from source](#building-from-source)
 - [Releasing](#releasing)
+- [License](#license)
 
 ## Features
 
@@ -343,3 +345,21 @@ Measured on a Samsung Galaxy M21 (Exynos 9611, 4 GB, Android 12), with a minifie
 1. Bump `version` in the root `build.gradle.kts`.
 2. Push a tag `v<version>`. The `Publish` workflow checks that the tag matches the version, runs
    the tests, and publishes both artifacts to this repository's GitHub Packages.
+
+## License
+
+```
+Copyright 2026 Nguyễn Khuê
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
