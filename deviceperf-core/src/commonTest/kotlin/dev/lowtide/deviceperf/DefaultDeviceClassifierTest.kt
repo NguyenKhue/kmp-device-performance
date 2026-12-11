@@ -516,17 +516,28 @@ class DefaultDeviceClassifierTest {
         }
 
     @Test
-    fun profileNow_storedNoClass_asksAgainInBackground() = runTest(StandardTestDispatcher()) {
+    fun profileNow_storedNoClass_doesNotAskAgain() = runTest(StandardTestDispatcher()) {
         val store = FakeMpcStore(mapOf(BUILD_KEY to 0))
         val source = FakeMpcSource(answer = 31)
-        val classifier = newClassifier(scope = this, mpcSource = source, store = store)
+        // The scope is never built: profileNow() must not start the coroutine machinery for a
+        // stored "no class" (it is often called on the main thread at startup).
+        val classifier = DefaultDeviceClassifier(
+            reader = FakeSignalReader { androidSignals() },
+            config = TierConfig(),
+            mpcSource = source,
+            store = store,
+            buildKey = BUILD_KEY,
+            scope = lazy { error("profileNow() built the fetch scope") },
+            platform = Platform.Android,
+            readDispatcher = StandardTestDispatcher(testScheduler),
+        )
 
         val profile = classifier.profileNow()
         advanceUntilIdle()
 
         assertEquals(TierReason.Heuristic(ramClassGb = 6, limitedBy = "ram"), profile.reason)
-        assertEquals(1, source.calls)
-        assertEquals(31, store.get(BUILD_KEY))
+        assertEquals(0, source.calls)
+        assertEquals(0, store.get(BUILD_KEY))
     }
 
     @Test

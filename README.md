@@ -61,8 +61,10 @@ profile the process's answer: the slow class is not part of it and is only used 
 classifier returns the same instance at once.
 
 The cached class belongs to the OS build. A cached positive class is final until the next OS
-update; a cached `0` ("no class") is used at once but asked again in the background on each launch,
-because a Play services update can change that answer without an OS update.
+update; a cached `0` ("no class") is used at once, and `profile()` also asks again in the background
+on each launch, because a Play services update can change that answer without an OS update.
+`profileNow()` does not re-ask a cached `0`: starting the background fetch costs a few milliseconds on
+the caller's thread in a fresh process.
 
 ```kotlin
 val profile = classifier.profileNow() // immediate; slow signals reach the next launch

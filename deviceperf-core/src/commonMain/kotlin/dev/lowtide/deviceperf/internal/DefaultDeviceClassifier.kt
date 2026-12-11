@@ -65,9 +65,12 @@ internal object NoMpcStore : MpcStore {
  * does not wait at all: it memoizes that profile and lets the fetch fill the store for the next
  * launch.
  *
- * A stored positive class is final for its OS build. A stored `0` ("no class") is used at once but
- * asked again in the background, because the source's answer can change without an OS update (a
- * Play services update): the next launch then sees the new answer.
+ * A stored positive class is final for its OS build. A stored `0` ("no class") is used at once;
+ * [profile] also asks again in the background, because the source's answer can change without an
+ * OS update (a Play services update): the next launch then sees the new answer. [profileNow] does
+ * not re-ask it: it runs on the caller's thread, often the main thread at startup, where starting
+ * the fetch's coroutine machinery costs milliseconds. It still starts the fetch when nothing is
+ * stored yet, since otherwise no launch would ever fill the store.
  *
  * Reading the device is I/O, so [profile] reads the store and the signals, and decides, inside
  * [readDispatcher]: calling it from the main thread is safe. [profileNow] cannot dispatch — it is
@@ -101,7 +104,8 @@ internal class DefaultDeviceClassifier(
         memo.load()?.let { return it }
         val stored = storedMpc()
         val profile = storeIfAbsent(compute(staticSignals(), stored))
-        if (needsFetch(stored)) startFetch()
+        // Only a missing answer is fetched here; a stored "no class" is left to profile().
+        if (stored == null) startFetch()
         return profile
     }
 
