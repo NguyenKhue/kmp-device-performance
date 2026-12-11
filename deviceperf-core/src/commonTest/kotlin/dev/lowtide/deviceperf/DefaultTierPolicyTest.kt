@@ -99,6 +99,20 @@ class DefaultTierPolicyTest {
     )
 
     @Test
+    fun android_lowSocWithVariantSuffix_isLow() = assertDecision(
+        DeviceTier.Low,
+        TierReason.Heuristic(8, "soc"),
+        decide(android(ram = 7.4, freq = 2_400_000, soc = "MT6765V/CB")),
+    )
+
+    @Test
+    fun android_socWithMoreDigits_isNotTheListedChip() = assertDecision(
+        DeviceTier.Mid,
+        TierReason.Heuristic(8, "cpu-freq"),
+        decide(android(ram = 7.4, freq = 2_400_000, soc = "MT67650")),
+    )
+
+    @Test
     fun android_8gb_fast_isHigh() = assertDecision(
         DeviceTier.High,
         TierReason.Heuristic(8, null),

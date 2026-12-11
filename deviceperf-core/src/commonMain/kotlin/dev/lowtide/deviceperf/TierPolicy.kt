@@ -1,6 +1,9 @@
 package dev.lowtide.deviceperf
 
-/** Decides a [DeviceTier] from [DeviceSignals]. Must not throw. */
+/**
+ * Decides a [DeviceTier] from [DeviceSignals]. Must not throw: a classifier that catches a throwing
+ * policy decides with [DefaultTierPolicy] instead, and nothing in the profile says so.
+ */
 public fun interface TierPolicy {
     public fun decide(signals: DeviceSignals, config: TierConfig): TierDecision
 }
@@ -93,7 +96,17 @@ public object DefaultTierPolicy : TierPolicy {
     private fun isLowSoc(soc: String?, lowSocModels: Set<String>): Boolean {
         if (soc == null) return false
         val upper = soc.uppercase()
-        return lowSocModels.any { it.uppercase() == upper }
+        return lowSocModels.any { matchesSoc(upper, it.uppercase()) }
+    }
+
+    /**
+     * [soc] is [listed], or [listed] plus a variant suffix: OEMs report `MT6765V/CB` for an
+     * MT6765. A digit right after the listed name means a different chip (`MT67650`), not a
+     * variant, so it does not match.
+     */
+    private fun matchesSoc(soc: String, listed: String): Boolean {
+        if (listed.isEmpty() || !soc.startsWith(listed)) return false
+        return soc.length == listed.length || !soc[listed.length].isDigit()
     }
 
     private fun decideIos(signals: DeviceSignals, t: IosThresholds): TierDecision {

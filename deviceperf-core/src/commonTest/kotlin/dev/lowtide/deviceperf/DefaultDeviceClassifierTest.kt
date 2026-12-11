@@ -26,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val BUILD_KEY = "build-42"
@@ -72,6 +73,19 @@ private class FakeMpcStore(initial: Map<String, Int> = emptyMap()) : MpcStore {
     override fun get(buildKey: String): Int? = values[buildKey]
 
     override fun put(buildKey: String, mpc: Int) {
+        values[buildKey] = mpc
+    }
+}
+
+private class CountingMpcStore(initial: Map<String, Int> = emptyMap()) : MpcStore {
+    private val values: MutableMap<String, Int> = initial.toMutableMap()
+    var puts: Int = 0
+        private set
+
+    override fun get(buildKey: String): Int? = values[buildKey]
+
+    override fun put(buildKey: String, mpc: Int) {
+        puts++
         values[buildKey] = mpc
     }
 }
@@ -150,7 +164,7 @@ private fun newClassifier(
     mpcSource = mpcSource,
     store = store,
     buildKey = BUILD_KEY,
-    scope = scope,
+    scope = lazyOf(scope),
     platform = Platform.Android,
     readDispatcher = readDispatcher,
 )
@@ -450,5 +464,100 @@ class DefaultDeviceClassifierTest {
         advanceUntilIdle()
         assertEquals(33, store.get(BUILD_KEY))
         assertEquals(1, source.calls)
+    }
+
+    @Test
+    fun profile_zeroTimeout_stillFetchesAndStoresForNextLaunch() = runTest(StandardTestDispatcher()) {
+        val store = FakeMpcStore()
+        val source = FakeMpcSource(answer = 33)
+        val classifier = newClassifier(
+            scope = this,
+            mpcSource = source,
+            store = store,
+            config = TierConfig(asyncTimeout = Duration.ZERO),
+        )
+
+        val profile = classifier.profile()
+        advanceUntilIdle()
+
+        // Nobody waited, so this launch decides without the class...
+        assertEquals(TierReason.Heuristic(ramClassGb = 6, limitedBy = "ram"), profile.reason)
+        // ...but the fetch still ran, so the next launch has it.
+        assertEquals(1, source.calls)
+        assertEquals(33, store.get(BUILD_KEY))
+    }
+
+    @Test
+    fun profile_storedNoClass_answersAtOnce_andAsksAgainInBackground() =
+        runTest(StandardTestDispatcher()) {
+            val store = FakeMpcStore(mapOf(BUILD_KEY to 0))
+            val answer = CompletableDeferred<Int?>()
+            val source = AwaitingMpcSource(answer)
+            val fetchScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val classifier = newClassifier(
+                scope = fetchScope,
+                mpcSource = source,
+                store = store,
+                readDispatcher = StandardTestDispatcher(testScheduler),
+            )
+
+            val profile = classifier.profile()
+
+            // The stored "no class" answers this launch without waiting...
+            assertEquals(TierReason.Heuristic(ramClassGb = 6, limitedBy = "ram"), profile.reason)
+            assertEquals(0L, testScheduler.currentTime)
+
+            // ...and a class the source has gained since (a Play services update) reaches the
+            // store for the next launch.
+            answer.complete(31)
+            advanceUntilIdle()
+            assertEquals(1, source.calls)
+            assertEquals(31, store.get(BUILD_KEY))
+        }
+
+    @Test
+    fun profileNow_storedNoClass_asksAgainInBackground() = runTest(StandardTestDispatcher()) {
+        val store = FakeMpcStore(mapOf(BUILD_KEY to 0))
+        val source = FakeMpcSource(answer = 31)
+        val classifier = newClassifier(scope = this, mpcSource = source, store = store)
+
+        val profile = classifier.profileNow()
+        advanceUntilIdle()
+
+        assertEquals(TierReason.Heuristic(ramClassGb = 6, limitedBy = "ram"), profile.reason)
+        assertEquals(1, source.calls)
+        assertEquals(31, store.get(BUILD_KEY))
+    }
+
+    @Test
+    fun sameAnswerAsStored_isNotWrittenAgain() = runTest(StandardTestDispatcher()) {
+        val store = CountingMpcStore(mapOf(BUILD_KEY to 0))
+        val source = FakeMpcSource(answer = 0)
+        val classifier = newClassifier(scope = this, mpcSource = source, store = store)
+
+        classifier.profile()
+        advanceUntilIdle()
+
+        assertEquals(1, source.calls)
+        assertEquals(0, store.puts)
+    }
+
+    @Test
+    fun customPolicy_isAskedOncePerProfile() = runTest(StandardTestDispatcher()) {
+        var decisions = 0
+        val countingPolicy = TierPolicy { signals, config ->
+            decisions++
+            DefaultTierPolicy.decide(signals, config)
+        }
+        val classifier = newClassifier(
+            scope = this,
+            mpcSource = FakeMpcSource(answer = 33),
+            config = TierConfig(policy = countingPolicy),
+        )
+
+        val profile = classifier.profile()
+
+        assertEquals(TierReason.MediaPerformanceClass(33), profile.reason)
+        assertEquals(1, decisions)
     }
 }

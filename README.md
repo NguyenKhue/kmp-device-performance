@@ -60,6 +60,10 @@ profile the process's answer: the slow class is not part of it and is only used 
 (the fetch runs in the background and its answer is cached), and a later `profile()` on the same
 classifier returns the same instance at once.
 
+The cached class belongs to the OS build. A cached positive class is final until the next OS
+update; a cached `0` ("no class") is used at once but asked again in the background on each launch,
+because a Play services update can change that answer without an OS update.
+
 ```kotlin
 val profile = classifier.profileNow() // immediate; slow signals reach the next launch
 ```
@@ -151,8 +155,8 @@ Any signal the platform cannot provide is `null`, and the classifier still answe
 | Signal | Android | iOS |
 |---|---|---|
 | Total RAM | `ActivityManager.MemoryInfo.totalMem` | `NSProcessInfo.physicalMemory` |
-| CPU cores | `Runtime.availableProcessors()` | `NSProcessInfo.activeProcessorCount` |
-| Max CPU frequency | fastest core's `cpuinfo_max_freq` in sysfs; a reading below 300 MHz counts as unreadable (the Android emulator reports 2 kHz), so the frequency is then `null` | not exposed, always `null` |
+| CPU cores | the larger of `Runtime.availableProcessors()` and the cores in `/sys/devices/system/cpu/present`, so cores that are offline at the moment still count | `NSProcessInfo.activeProcessorCount` |
+| Max CPU frequency | highest `cpuinfo_max_freq` of the cpufreq clusters (`cpufreq/policy*`), or of every present core on kernels without them; a reading below 300 MHz counts as unreadable (the Android emulator reports 2 kHz), so the frequency is then `null`. A cluster whose cores are all offline cannot be read | not exposed, always `null` |
 | Low-RAM device | `ActivityManager.isLowRamDevice` | always `null` |
 | Media performance class | `Build.VERSION.MEDIA_PERFORMANCE_CLASS` (API 31+, else `0`), or Play services | always `null` |
 | SoC model | `Build.SOC_MODEL` (API 31+) | always `null` |

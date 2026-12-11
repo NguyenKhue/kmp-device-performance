@@ -4,7 +4,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `Build.SOC_MODEL` values of clearly weak chips, compared case-insensitively.
+ * `Build.SOC_MODEL` values of clearly weak chips, compared case-insensitively. An entry also
+ * matches the same name with a variant suffix (`MT6765V/CB` for `MT6765`), but not with more
+ * digits (`MT67650`).
  *
  * These are the low-end MediaTek and Qualcomm SoCs the library ships as a starting point; they are
  * only reported on API 31+, so on older devices the check simply never matches. The list is not

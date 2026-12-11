@@ -34,9 +34,9 @@ public fun DevicePerformance.create(config: TierConfig = TierConfig()): DeviceCl
         // identify the OS build has nothing to identify.
         store = NoMpcStore,
         buildKey = "",
-        // The engine only uses the scope for the slow fetch, which this platform never has, but
-        // the constructor asks for one all the same.
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        // The engine only uses the scope for the slow fetch, which this platform never has, so
+        // this lazy scope is never built.
+        scope = lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) },
         platform = Platform.Ios,
         // Reading `NSProcessInfo` and the sysctl values is not free, so `profile()` does it off
         // the caller's thread.

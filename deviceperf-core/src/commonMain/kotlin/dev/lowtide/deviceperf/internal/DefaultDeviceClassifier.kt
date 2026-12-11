@@ -51,17 +51,23 @@ internal object NoMpcStore : MpcStore {
 /**
  * The classifier both platform factories hand out.
  *
- * The profile is computed at most once: the first caller reads the signals, decides and stores the
- * result with a compare-and-set; later callers — including concurrent ones — get that same
- * instance back. When the media performance class is not in the signals yet, it is merged in from
- * the store or from the one shared fetch of [mpcSource].
+ * One profile is kept: the first caller to finish reading the signals and deciding stores the
+ * result with a compare-and-set, and every later caller gets that same instance back. Callers that
+ * race before it is stored may each read the signals, but all of them return the winner's profile.
+ * When the media performance class is not in the signals yet, it is merged in from the store or
+ * from the one shared fetch of [mpcSource].
  *
  * That fetch runs at most once per classifier, in [scope]: [profileNow] starts it and never waits
- * for it, [profile] joins it and waits for its answer at most [TierConfig.asyncTimeout]. Waiting
- * never cancels the fetch, so a late answer is stored for the next launch and never changes the
- * memo of this one. When the static signals already decide the tier with a reason the class cannot
- * change (an override, the low-RAM flag, or the class the build itself reports), [profile] does not
- * wait at all: it memoizes that profile and lets the fetch fill the store for the next launch.
+ * for it, [profile] starts or joins it and waits for its answer at most [TierConfig.asyncTimeout].
+ * Waiting never cancels the fetch, so a late answer is stored for the next launch and never changes
+ * the memo of this one. When the static signals already decide the tier with a reason the class
+ * cannot change (an override, the low-RAM flag, or the class the build itself reports), [profile]
+ * does not wait at all: it memoizes that profile and lets the fetch fill the store for the next
+ * launch.
+ *
+ * A stored positive class is final for its OS build. A stored `0` ("no class") is used at once but
+ * asked again in the background, because the source's answer can change without an OS update (a
+ * Play services update): the next launch then sees the new answer.
  *
  * Reading the device is I/O, so [profile] reads the store and the signals, and decides, inside
  * [readDispatcher]: calling it from the main thread is safe. [profileNow] cannot dispatch — it is
@@ -78,7 +84,8 @@ internal class DefaultDeviceClassifier(
     private val mpcSource: MediaPerformanceClassSource?,
     private val store: MpcStore,
     private val buildKey: String,
-    private val scope: CoroutineScope,
+    /** Built on first use, so creating a classifier does not start the coroutine machinery. */
+    private val scope: Lazy<CoroutineScope>,
     private val platform: Platform,
     private val readDispatcher: CoroutineDispatcher,
 ) : DeviceClassifier {
@@ -94,7 +101,7 @@ internal class DefaultDeviceClassifier(
         memo.load()?.let { return it }
         val stored = storedMpc()
         val profile = storeIfAbsent(compute(staticSignals(), stored))
-        if (stored == null) startFetch()
+        if (needsFetch(stored)) startFetch()
         return profile
     }
 
@@ -103,24 +110,32 @@ internal class DefaultDeviceClassifier(
         return withContext(readDispatcher) {
             val stored = storedMpc()
             val signals = staticSignals()
-            if (stored != null) return@withContext storeIfAbsent(compute(signals, stored))
-            // Decide from the static signals first: for some reasons the source cannot change
-            // the answer, and then waiting for it would only cost the caller time.
-            val staticProfile = compute(signals, null)
-            // Nothing slow can be added, so there is nothing to wait for.
-            if (mpcSource == null) return@withContext storeIfAbsent(staticProfile)
-            // Only the built-in rules are known to settle these reasons without the class; a
-            // custom policy may read the class behind any reason, so it always gets to wait.
-            if (config.policy === DefaultTierPolicy && decidedWithoutClass(staticProfile.reason)) {
-                // The source cannot change this answer either; start it anyway, so its answer is
-                // cached for the next launch.
-                startFetch()
-                return@withContext storeIfAbsent(staticProfile)
+            if (stored != null) {
+                // A stored "no class" is still re-asked, in the background: see the class doc.
+                if (needsFetch(stored)) startFetch()
+                return@withContext storeIfAbsent(compute(signals, stored))
             }
-            val fetched = withTimeoutOrNull(config.asyncTimeout) { awaitFetch() }
+            // Nothing slow can be added, so there is nothing to wait for.
+            if (mpcSource == null) return@withContext storeIfAbsent(compute(signals, null))
+            // Started before the timeout, not inside it: a zero timeout never runs its block, and
+            // the fetch must still run so its answer is cached for the next launch.
+            val fetch = startFetch()
+            // Only the built-in rules are known to settle some reasons without the class; a custom
+            // policy may read the class behind any reason, so it always gets to wait (and is not
+            // asked twice).
+            if (config.policy === DefaultTierPolicy) {
+                val staticProfile = compute(signals, null)
+                if (decidedWithoutClass(staticProfile.reason)) {
+                    return@withContext storeIfAbsent(staticProfile)
+                }
+            }
+            val fetched = withTimeoutOrNull(config.asyncTimeout) { awaitFetch(fetch) }
             storeIfAbsent(compute(signals, fetched))
         }
     }
+
+    /** No answer stored yet, or a stored "no class" that a later source answer may change. */
+    private fun needsFetch(stored: Int?): Boolean = stored == null || stored <= 0
 
     /**
      * True when the static signals already decided the tier with a reason the media performance
@@ -142,7 +157,7 @@ internal class DefaultDeviceClassifier(
     private fun startFetch(): Deferred<Int?>? {
         val source = mpcSource ?: return null
         sharedFetch.load()?.let { return it }
-        val candidate = scope.async(start = CoroutineStart.LAZY) {
+        val candidate = scope.value.async(start = CoroutineStart.LAZY) {
             val answer = callSource(source)
             if (answer != null) storeMpc(answer)
             answer
@@ -156,10 +171,10 @@ internal class DefaultDeviceClassifier(
         return sharedFetch.load()
     }
 
-    /** Waits for the shared fetch, treating a failed or abandoned fetch as "unknown". */
-    private suspend fun awaitFetch(): Int? =
+    /** Waits for [fetch], treating a failed or abandoned fetch as "unknown". */
+    private suspend fun awaitFetch(fetch: Deferred<Int?>?): Int? =
         try {
-            startFetch()?.await()
+            fetch?.await()
         } catch (e: CancellationException) {
             // Only a cancellation of *this* coroutine (a timeout, a dead caller) is rethrown;
             // a fetch that was cancelled for its own reasons just answers "unknown".
@@ -262,11 +277,14 @@ internal class DefaultDeviceClassifier(
 
     /**
      * Caches the answer, so the next launch does not wait for the source again. A non-positive
-     * answer means "this device has no class" and is stored as `0`.
+     * answer means "this device has no class" and is stored as `0`. An answer equal to the stored
+     * one is not written again, so re-asking a device with no class costs no disk write.
      */
     private fun storeMpc(mpc: Int) {
+        val value = mpc.coerceAtLeast(0)
+        if (storedMpc() == value) return
         try {
-            store.put(buildKey, mpc.coerceAtLeast(0))
+            store.put(buildKey, value)
         } catch (t: Throwable) {
             // Losing the cache only costs a second read on the next launch.
         }

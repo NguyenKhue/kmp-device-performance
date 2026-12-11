@@ -23,12 +23,13 @@ internal class AndroidSignalReader(private val context: Context) : SignalReader 
 
     override fun read(): DeviceSignals {
         val activityManager = activityManager()
-        val cores = cpuCores()
+        val present = presentCpus()
+        val cores = cpuCores(present)
         return DeviceSignals(
             platform = Platform.Android,
             totalRamBytes = totalRamBytes(activityManager),
             cpuCores = cores,
-            maxCpuFreqKhz = fastestCoreKhz(cores),
+            maxCpuFreqKhz = fastestCoreKhz(present, cores),
             isLowRamDevice = isLowRamDevice(activityManager),
             mediaPerformanceClass = mediaPerformanceClass(),
             socModel = socModel(),
@@ -69,18 +70,35 @@ internal class AndroidSignalReader(private val context: Context) : SignalReader 
         }
     }
 
-    /** The usable core count; a value of 0 would be nonsense, so it counts as unknown. */
-    private fun cpuCores(): Int? =
+    /** The cores the kernel lists as present, online or not; `null` when it cannot be read. */
+    private fun presentCpus(): List<Int>? =
         try {
-            Runtime.getRuntime().availableProcessors().takeIf { it > 0 }
+            readSysFile(PRESENT_CPUS_PATH)?.let(::parseCpuList)
         } catch (e: Throwable) {
             null
         }
 
-    private fun fastestCoreKhz(cores: Int?): Long? {
-        if (cores == null) return null
+    /**
+     * The core count, or `null` when it is unknown (0 would be nonsense).
+     *
+     * The larger of the runtime's count and the kernel's present list: the runtime's count can
+     * leave out cores that are offline or outside the app's cpuset at the moment of the read,
+     * and a device would then be rated by the cores it happened to have awake.
+     */
+    private fun cpuCores(present: List<Int>?): Int? {
+        val runtime = try {
+            Runtime.getRuntime().availableProcessors()
+        } catch (e: Throwable) {
+            0
+        }
+        return maxOf(runtime, present?.size ?: 0).takeIf { it > 0 }
+    }
+
+    /** Asks every present core (or, failing that list, the first [cores] ones) and each cluster. */
+    private fun fastestCoreKhz(present: List<Int>?, cores: Int?): Long? {
+        val cpus = present ?: (0 until (cores ?: 0)).toList()
         return try {
-            maxCpuFreqKhz(cores, ::readSysFile)
+            maxCpuFreqKhz(listCpufreqPolicies(), cpus, ::readSysFile)
         } catch (e: Throwable) {
             null
         }

@@ -47,8 +47,9 @@ public fun DevicePerformance.create(
         // The class belongs to the OS build, not the app build: an app update keeps the cached
         // value, an OS upgrade reads it again.
         buildKey = Build.FINGERPRINT,
-        // SupervisorJob, so one failed fetch only fails that fetch, not the whole scope.
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        // SupervisorJob, so one failed fetch only fails that fetch, not the whole scope. Lazy, so
+        // a classifier that never fetches never starts the coroutine machinery for it.
+        scope = lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) },
         platform = Platform.Android,
         // sysfs and SharedPreferences are I/O: `profile()` must not do them on the main thread.
         readDispatcher = Dispatchers.IO,
