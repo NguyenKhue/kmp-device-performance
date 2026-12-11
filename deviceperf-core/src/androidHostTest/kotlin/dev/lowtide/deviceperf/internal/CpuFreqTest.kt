@@ -92,6 +92,35 @@ class CpuFreqTest {
         assertNull(parseCpuList("0-2-4"))
         assertNull(parseCpuList("0-100000"))
     }
+
+    @Test
+    fun parseCpuList_overlap_countsEachCpuOnce() {
+        assertEquals((0..5).toList(), parseCpuList("0-3,2-5"))
+        assertEquals((0..7).toList(), parseCpuList("0-7,7"))
+    }
+
+    @Test
+    fun coreCount_takesTheLargerOfRuntimeAndPresent() {
+        // Big cores parked: the runtime sees 4, the kernel lists 8 present.
+        assertEquals(8, coreCount(runtime = 4, present = (0..7).toList()))
+        // A present list that misses cores never lowers the runtime's count.
+        assertEquals(8, coreCount(runtime = 8, present = listOf(0, 1)))
+        assertEquals(6, coreCount(runtime = 6, present = null))
+        assertEquals(4, coreCount(runtime = 0, present = (0..3).toList()))
+    }
+
+    @Test
+    fun coreCount_nothingKnown_isNull() {
+        assertNull(coreCount(runtime = 0, present = null))
+        assertNull(coreCount(runtime = -1, present = null))
+    }
+
+    @Test
+    fun coresToAsk_prefersPresentList_elseFirstCores() {
+        assertEquals(listOf(0, 1, 4, 5), coresToAsk(present = listOf(0, 1, 4, 5), cores = 8))
+        assertEquals((0..5).toList(), coresToAsk(present = null, cores = 6))
+        assertEquals(emptyList(), coresToAsk(present = null, cores = null))
+    }
 }
 
 /** The per-core layout only: [contents] are cpu0, cpu1, ... and there are no policy files. */

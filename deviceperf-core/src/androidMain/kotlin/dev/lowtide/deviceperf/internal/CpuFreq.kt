@@ -63,8 +63,23 @@ internal fun parseCpuList(text: String): List<Int>? {
         if (first < 0 || last < first || last >= MAX_CPUS) return null
         for (cpu in first..last) cpus += cpu
     }
-    return cpus.ifEmpty { null }
+    // A kernel never lists a CPU twice, but an overlap must not count one core twice either.
+    return cpus.distinct().sorted().ifEmpty { null }
 }
+
+/**
+ * The core count, or `null` when it is unknown (0 would be nonsense).
+ *
+ * The larger of the [runtime] count and the kernel's [present] list: the runtime's count can leave
+ * out cores that are offline or outside the app's cpuset at the moment of the read, and a device
+ * would then be rated by the cores it happened to have awake.
+ */
+internal fun coreCount(runtime: Int, present: List<Int>?): Int? =
+    maxOf(runtime, present?.size ?: 0).takeIf { it > 0 }
+
+/** The cores whose frequency files to ask: every present core, or failing that list, the first [cores]. */
+internal fun coresToAsk(present: List<Int>?, cores: Int?): List<Int> =
+    present ?: (0 until (cores ?: 0)).toList()
 
 /**
  * The device's highest maximum CPU frequency, in kHz, or `null` when nothing readable reported one.

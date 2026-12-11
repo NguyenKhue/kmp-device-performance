@@ -9,9 +9,11 @@ package dev.lowtide.deviceperf
  * and keeps waiting for it after its caller stops, so the source should be cancellable and must
  * not block a thread for long.
  *
- * A non-positive answer means "this device has no media performance class" and is cached as `0`,
- * so a source that answers `-1` is not asked again on the next launch. `null` means "I could not
- * tell", which is not cached.
+ * A positive answer is cached for the current OS build and the source is not asked again until the
+ * OS changes. A non-positive answer means "this device has no media performance class" and is
+ * cached as `0`, which is used at once but still asked again in the background, once per launch,
+ * the first time `profile()` is called: that answer can change without an OS update. `null` means
+ * "I could not tell", which is not cached.
  */
 public fun interface MediaPerformanceClassSource {
     public suspend fun mediaPerformanceClass(): Int?

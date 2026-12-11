@@ -63,8 +63,9 @@ classifier returns the same instance at once.
 The cached class belongs to the OS build. A cached positive class is final until the next OS
 update; a cached `0` ("no class") is used at once, and `profile()` also asks again in the background
 on each launch, because a Play services update can change that answer without an OS update.
-`profileNow()` does not re-ask a cached `0`: starting the background fetch costs a few milliseconds on
-the caller's thread in a fresh process.
+`profileNow()` does not re-ask a cached `0` itself, since starting the background fetch costs a few
+milliseconds on the caller's thread in a fresh process: the first `profile()` call after it does, even
+though that call answers with the profile `profileNow()` already returned.
 
 ```kotlin
 val profile = classifier.profileNow() // immediate; slow signals reach the next launch
@@ -148,7 +149,7 @@ The module adds value next to the platform's own `Build.VERSION.MEDIA_PERFORMANC
 answer on devices whose build does not report the class. It answers `null` when Play services is
 missing, too old or failing — that is not an error, the library then classifies with the remaining
 signals. The fetched class is cached in `SharedPreferences` under the OS build, so later launches
-do not ask again. The library keeps the higher of the build's own class and the fetched one.
+do not ask again until the OS changes; a cached "no class" is the exception, see the cache rule above. The library keeps the higher of the build's own class and the fetched one.
 
 ## Signals
 

@@ -541,6 +541,36 @@ class DefaultDeviceClassifierTest {
     }
 
     @Test
+    fun profileNow_storedNoClass_laterProfileAsksAgainOnce() = runTest(StandardTestDispatcher()) {
+        val store = FakeMpcStore(mapOf(BUILD_KEY to 0))
+        val source = FakeMpcSource(answer = 31)
+        var scopeBuilt = false
+        val classifier = DefaultDeviceClassifier(
+            reader = FakeSignalReader { androidSignals() },
+            config = TierConfig(),
+            mpcSource = source,
+            store = store,
+            buildKey = BUILD_KEY,
+            scope = lazy { scopeBuilt = true; this },
+            platform = Platform.Android,
+            readDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val now = classifier.profileNow()
+        advanceUntilIdle()
+        assertTrue(!scopeBuilt, "profileNow() must leave the re-ask to profile()")
+
+        val later = classifier.profile()
+        classifier.profile()
+        advanceUntilIdle()
+
+        // Same memo for this launch, but the re-ask ran once and reached the store.
+        assertSame(now, later)
+        assertEquals(1, source.calls)
+        assertEquals(31, store.get(BUILD_KEY))
+    }
+
+    @Test
     fun sameAnswerAsStored_isNotWrittenAgain() = runTest(StandardTestDispatcher()) {
         val store = CountingMpcStore(mapOf(BUILD_KEY to 0))
         val source = FakeMpcSource(answer = 0)

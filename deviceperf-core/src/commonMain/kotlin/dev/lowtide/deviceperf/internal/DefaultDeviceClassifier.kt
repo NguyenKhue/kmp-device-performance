@@ -10,6 +10,7 @@ import dev.lowtide.deviceperf.Platform
 import dev.lowtide.deviceperf.TierConfig
 import dev.lowtide.deviceperf.TierDecision
 import dev.lowtide.deviceperf.TierReason
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.cancellation.CancellationException
@@ -57,8 +58,8 @@ internal object NoMpcStore : MpcStore {
  * When the media performance class is not in the signals yet, it is merged in from the store or
  * from the one shared fetch of [mpcSource].
  *
- * That fetch runs at most once per classifier, in [scope]: [profileNow] starts it and never waits
- * for it, [profile] starts or joins it and waits for its answer at most [TierConfig.asyncTimeout].
+ * That fetch runs at most once per classifier, in [scope]: [profileNow] may start it and never
+ * waits for it, [profile] starts or joins it and waits for its answer at most [TierConfig.asyncTimeout].
  * Waiting never cancels the fetch, so a late answer is stored for the next launch and never changes
  * the memo of this one. When the static signals already decide the tier with a reason the class
  * cannot change (an override, the low-RAM flag, or the class the build itself reports), [profile]
@@ -69,8 +70,9 @@ internal object NoMpcStore : MpcStore {
  * [profile] also asks again in the background, because the source's answer can change without an
  * OS update (a Play services update): the next launch then sees the new answer. [profileNow] does
  * not re-ask it: it runs on the caller's thread, often the main thread at startup, where starting
- * the fetch's coroutine machinery costs milliseconds. It still starts the fetch when nothing is
- * stored yet, since otherwise no launch would ever fill the store.
+ * the fetch's coroutine machinery costs milliseconds. It leaves the re-ask to the first later
+ * [profile] call instead, which starts it even though it answers from the memo. [profileNow] still
+ * starts the fetch when nothing is stored yet, since otherwise no launch would ever fill the store.
  *
  * Reading the device is I/O, so [profile] reads the store and the signals, and decides, inside
  * [readDispatcher]: calling it from the main thread is safe. [profileNow] cannot dispatch — it is
@@ -98,25 +100,35 @@ internal class DefaultDeviceClassifier(
     /** The one slow-MPC fetch of this classifier, started by whichever caller needs it first. */
     private val sharedFetch = AtomicReference<Deferred<Int?>?>(null)
 
+    /** Set when [profileNow] skipped re-asking a stored "no class", for [profile] to do it. */
+    private val reaskPending = AtomicBoolean(false)
+
     override suspend fun classify(): DeviceTier = profile().tier
 
     override fun profileNow(): DeviceProfile {
         memo.load()?.let { return it }
         val stored = storedMpc()
+        // Only a missing answer is fetched here; a stored "no class" is left to profile(). The flag
+        // is set before the memo, so a profile() that sees this memo also sees the flag.
+        if (isNoClass(stored) && mpcSource != null) reaskPending.store(true)
         val profile = storeIfAbsent(compute(staticSignals(), stored))
-        // Only a missing answer is fetched here; a stored "no class" is left to profile().
         if (stored == null) startFetch()
         return profile
     }
 
     override suspend fun profile(): DeviceProfile {
-        memo.load()?.let { return it }
+        memo.load()?.let { cached ->
+            // The caller is already in a coroutine, so starting the fetch here is cheap; a
+            // fetch that is already running is only joined, never started twice.
+            if (reaskPending.load() && reaskPending.compareAndSet(true, false)) startFetch()
+            return cached
+        }
         return withContext(readDispatcher) {
             val stored = storedMpc()
             val signals = staticSignals()
             if (stored != null) {
                 // A stored "no class" is still re-asked, in the background: see the class doc.
-                if (needsFetch(stored)) startFetch()
+                if (isNoClass(stored)) startFetch()
                 return@withContext storeIfAbsent(compute(signals, stored))
             }
             // Nothing slow can be added, so there is nothing to wait for.
@@ -138,8 +150,8 @@ internal class DefaultDeviceClassifier(
         }
     }
 
-    /** No answer stored yet, or a stored "no class" that a later source answer may change. */
-    private fun needsFetch(stored: Int?): Boolean = stored == null || stored <= 0
+    /** A stored "no class": used at once, but a later source answer may change it. */
+    private fun isNoClass(stored: Int?): Boolean = stored != null && stored <= 0
 
     /**
      * True when the static signals already decided the tier with a reason the media performance

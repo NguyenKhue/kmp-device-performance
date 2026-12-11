@@ -18,10 +18,11 @@ import kotlinx.coroutines.SupervisorJob
  * Creating it is cheap and does no I/O. The signals are read on the first `profileNow()` or
  * `profile()` call: `profile()` reads them on [Dispatchers.IO], so it is safe to call from the
  * main thread, while `profileNow()` reads them on the caller's thread. When [mpcSource] is given,
- * the slow media performance class is fetched at most once, on [Dispatchers.IO], in a scope with
- * its own [SupervisorJob] — a failed fetch answers "unknown" and cannot cancel anything else. The
- * answer is cached in this app's `SharedPreferences` under the current OS build, so a later launch
- * does not ask again.
+ * the slow media performance class is fetched at most once per classifier, on [Dispatchers.IO], in
+ * a scope with its own [SupervisorJob] — a failed fetch answers "unknown" and cannot cancel anything
+ * else. The answer is cached in this app's `SharedPreferences` under the current OS build: a class
+ * is not asked for again until the OS changes, while a cached "no class" (`0`) is asked again in the
+ * background by `profile()`, because a Play services update can change it.
  *
  * Nothing thrown by the platform escapes: a signal that cannot be read is simply `null`, and the
  * classifier still answers a tier.

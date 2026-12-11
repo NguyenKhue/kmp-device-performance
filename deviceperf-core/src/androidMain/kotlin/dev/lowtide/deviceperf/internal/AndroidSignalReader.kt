@@ -78,27 +78,20 @@ internal class AndroidSignalReader(private val context: Context) : SignalReader 
             null
         }
 
-    /**
-     * The core count, or `null` when it is unknown (0 would be nonsense).
-     *
-     * The larger of the runtime's count and the kernel's present list: the runtime's count can
-     * leave out cores that are offline or outside the app's cpuset at the moment of the read,
-     * and a device would then be rated by the cores it happened to have awake.
-     */
+    /** See [coreCount]: the runtime's count can miss offline cores, the present list does not. */
     private fun cpuCores(present: List<Int>?): Int? {
         val runtime = try {
             Runtime.getRuntime().availableProcessors()
         } catch (e: Throwable) {
             0
         }
-        return maxOf(runtime, present?.size ?: 0).takeIf { it > 0 }
+        return coreCount(runtime, present)
     }
 
     /** Asks every present core (or, failing that list, the first [cores] ones) and each cluster. */
     private fun fastestCoreKhz(present: List<Int>?, cores: Int?): Long? {
-        val cpus = present ?: (0 until (cores ?: 0)).toList()
         return try {
-            maxCpuFreqKhz(listCpufreqPolicies(), cpus, ::readSysFile)
+            maxCpuFreqKhz(listCpufreqPolicies(), coresToAsk(present, cores), ::readSysFile)
         } catch (e: Throwable) {
             null
         }
