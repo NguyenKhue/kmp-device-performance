@@ -26,4 +26,10 @@ public interface DeviceClassifier {
      * the slow signals, and returns the same instance on every call.
      */
     public fun profileNow(): DeviceProfile
+
+    /**
+     * How hot, power-limited and short of memory the device is right now. Read fresh on every call
+     * and never cached; cheap enough to call before heavy work, but not on every frame.
+     */
+    public fun conditions(): DeviceConditions
 }

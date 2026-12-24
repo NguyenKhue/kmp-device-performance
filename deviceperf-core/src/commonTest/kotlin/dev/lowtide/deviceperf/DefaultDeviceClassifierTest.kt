@@ -601,4 +601,25 @@ class DefaultDeviceClassifierTest {
         assertEquals(TierReason.MediaPerformanceClass(33), profile.reason)
         assertEquals(1, decisions)
     }
+
+    @Test
+    fun conditions_readerThrows_areUnknown_andAreNeverCached() = runTest(StandardTestDispatcher()) {
+        var reads = 0
+        val classifier = DefaultDeviceClassifier(
+            reader = FakeSignalReader { androidSignals() },
+            config = TierConfig(),
+            mpcSource = null,
+            store = FakeMpcStore(),
+            buildKey = BUILD_KEY,
+            scope = lazyOf(this),
+            platform = Platform.Android,
+            readDispatcher = readDispatcherOf(this),
+            conditionsReader = {
+                if (reads++ == 0) throw Error("no such method") else DeviceConditions(ThermalLevel.Serious)
+            },
+        )
+
+        assertEquals(DeviceConditions(), classifier.conditions())
+        assertEquals(DeviceConditions(ThermalLevel.Serious), classifier.conditions())
+    }
 }

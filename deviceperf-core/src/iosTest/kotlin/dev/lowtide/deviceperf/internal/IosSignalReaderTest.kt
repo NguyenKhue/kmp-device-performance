@@ -1,5 +1,6 @@
 package dev.lowtide.deviceperf.internal
 
+import dev.lowtide.deviceperf.CpuFeature
 import dev.lowtide.deviceperf.Platform
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,5 +49,24 @@ class IosSignalReaderTest {
         assertTrue(cores > 0, "reported core count was $cores")
 
         assertTrue(signals.deviceModel.isNotBlank(), "model was '${signals.deviceModel}'")
+    }
+
+    @Test
+    fun reader_knowsTheChipOfTheEmulatedDevice() {
+        val signals = IosSignalReader().read()
+
+        assertNotNull(signals.socModel, "no chip for ${signals.deviceModel}")
+        // Every Mac that runs this simulator has these, so a wrong sysctl key would show here.
+        assertTrue(CpuFeature.DotProd in signals.cpuFeatures.orEmpty(), "${signals.cpuFeatures}")
+    }
+
+    @Test
+    fun conditions_readRealValues() {
+        val conditions = IosConditionsReader().read()
+
+        assertNotNull(conditions.thermal)
+        assertNotNull(conditions.isPowerSaveMode)
+        // The simulator sets no memory limit, which must read as unknown and not as "none left".
+        assertEquals(null, conditions.appMemoryRemainingBytes)
     }
 }

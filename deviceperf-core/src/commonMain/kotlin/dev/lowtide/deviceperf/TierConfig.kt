@@ -4,83 +4,61 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `Build.SOC_MODEL` values of clearly weak chips, compared case-insensitively. An entry also
- * matches the same name with a variant suffix (`MT6765V/CB` for `MT6765`), but not with more
- * digits (`MT67650`).
+ * Where the tiers begin. A device is [DeviceTier.Low] when its RAM or its single-core score is at
+ * the low end, and [DeviceTier.High] only when RAM, single-core and multi-core all reach the top.
  *
- * These are the low-end MediaTek and Qualcomm SoCs the library ships as a starting point; they are
- * only reported on API 31+, so on older devices the check simply never matches. The list is not
- * exhaustive and is not verified against every OEM build — apps that know their own fleet can (and
- * should, where it matters) replace it via `AndroidThresholds(lowSocModels = ...)`.
+ * RAM is the marketed size in GB ([DeviceProfile.ramClassGb]); the scores are on the Geekbench 6
+ * scale ([CpuEstimate]). The defaults are the Android ones; see [TierConfig.ios] for iOS, which
+ * needs less RAM for the same work.
+ *
+ * @property lowMaxRamGb devices with this much RAM or less are Low.
+ * @property highMinRamGb the least RAM a High device has.
+ * @property lowSingleCoreBelow a slower single core makes the device Low.
+ * @property highSingleCoreMin the slowest single core of a High device.
+ * @property highMultiCoreMin the slowest multi-core score of a High device.
  */
-public val DefaultLowSocModels: Set<String> = setOf(
-    "MT6761", // MT6761 Helio A22
-    "MT6762", // MT6762 Helio P22
-    "MT6765", // MT6765 Helio P35/G35
-    "SDM439", // SDM439 Snapdragon 439
-    "SDM450", // SDM450 Snapdragon 450
-    "MSM8917", // MSM8917 Snapdragon 425
-    "MSM8937", // MSM8937 Snapdragon 430
-    "MSM8953", // MSM8953 Snapdragon 625
-)
-
-/** Thresholds for Android. RAM is in the rounded "class" GB (see the heuristic). */
-public class AndroidThresholds(
+public class TierThresholds(
     public val lowMaxRamGb: Int = 4,
     public val highMinRamGb: Int = 8,
-    public val lowMaxCores: Int = 4,
-    public val lowCpuFreqBelowKhz: Long = 2_000_000,
-    public val highCpuFreqMinKhz: Long = 2_840_000,
-    public val lowSocModels: Set<String> = DefaultLowSocModels,
+    public val lowSingleCoreBelow: Int = 550,
+    public val highSingleCoreMin: Int = 1300,
+    public val highMultiCoreMin: Int = 3200,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        if (other !is AndroidThresholds) return false
+        if (other !is TierThresholds) return false
         return lowMaxRamGb == other.lowMaxRamGb &&
             highMinRamGb == other.highMinRamGb &&
-            lowMaxCores == other.lowMaxCores &&
-            lowCpuFreqBelowKhz == other.lowCpuFreqBelowKhz &&
-            highCpuFreqMinKhz == other.highCpuFreqMinKhz &&
-            lowSocModels == other.lowSocModels
+            lowSingleCoreBelow == other.lowSingleCoreBelow &&
+            highSingleCoreMin == other.highSingleCoreMin &&
+            highMultiCoreMin == other.highMultiCoreMin
     }
 
     override fun hashCode(): Int {
         var result = lowMaxRamGb
         result = 31 * result + highMinRamGb
-        result = 31 * result + lowMaxCores
-        result = 31 * result + lowCpuFreqBelowKhz.hashCode()
-        result = 31 * result + highCpuFreqMinKhz.hashCode()
-        result = 31 * result + lowSocModels.hashCode()
+        result = 31 * result + lowSingleCoreBelow
+        result = 31 * result + highSingleCoreMin
+        result = 31 * result + highMultiCoreMin
         return result
     }
 
     override fun toString(): String =
-        "AndroidThresholds(lowMaxRamGb=$lowMaxRamGb, highMinRamGb=$highMinRamGb, " +
-            "lowMaxCores=$lowMaxCores, lowCpuFreqBelowKhz=$lowCpuFreqBelowKhz, " +
-            "highCpuFreqMinKhz=$highCpuFreqMinKhz, lowSocModels=$lowSocModels)"
+        "TierThresholds(lowMaxRamGb=$lowMaxRamGb, highMinRamGb=$highMinRamGb, " +
+            "lowSingleCoreBelow=$lowSingleCoreBelow, highSingleCoreMin=$highSingleCoreMin, " +
+            "highMultiCoreMin=$highMultiCoreMin)"
 }
 
-/** Thresholds for iOS. */
-public class IosThresholds(
-    public val lowMaxRamGb: Int = 3,
-    public val highMinRamGb: Int = 6,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is IosThresholds) return false
-        return lowMaxRamGb == other.lowMaxRamGb && highMinRamGb == other.highMinRamGb
-    }
-
-    override fun hashCode(): Int = 31 * lowMaxRamGb + highMinRamGb
-
-    override fun toString(): String =
-        "IosThresholds(lowMaxRamGb=$lowMaxRamGb, highMinRamGb=$highMinRamGb)"
-}
-
-/** Configuration for classification. */
+/**
+ * Configuration for classification.
+ *
+ * @property overrides forces a tier for a device model (`"SM-A155F"`, `"iPhone12,1"`) or, with the
+ *   prefix `soc:`, for a chip as [DeviceSignals.socModel] spells it (`"soc:MT6789"`).
+ * @property asyncTimeout how long `profile()` waits for the media performance class source.
+ */
 public class TierConfig(
-    public val android: AndroidThresholds = AndroidThresholds(),
-    public val ios: IosThresholds = IosThresholds(),
+    public val android: TierThresholds = TierThresholds(),
+    public val ios: TierThresholds = TierThresholds(lowMaxRamGb = 3, highMinRamGb = 6),
     public val overrides: Map<String, DeviceTier> = emptyMap(),
     public val asyncTimeout: Duration = 2.seconds,
     public val policy: TierPolicy = DefaultTierPolicy,

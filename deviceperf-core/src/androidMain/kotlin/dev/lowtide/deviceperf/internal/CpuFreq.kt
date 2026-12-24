@@ -12,7 +12,7 @@ private const val MIN_PLAUSIBLE_KHZ = 300_000L
 private const val CPU_DIR = "/sys/devices/system/cpu"
 
 /** One directory per frequency domain (cluster): `policy0`, `policy4`, ... */
-private const val CPUFREQ_DIR = "$CPU_DIR/cpufreq"
+internal const val CPUFREQ_DIR: String = "$CPU_DIR/cpufreq"
 
 /** The CPUs physically present, online or not, as a kernel CPU list such as `0-7`. */
 internal const val PRESENT_CPUS_PATH: String = "$CPU_DIR/present"
@@ -82,41 +82,11 @@ internal fun coresToAsk(present: List<Int>?, cores: Int?): List<Int> =
     present ?: (0 until (cores ?: 0)).toList()
 
 /**
- * The device's highest maximum CPU frequency, in kHz, or `null` when nothing readable reported one.
+ * A maximum-frequency file's value in kHz, or `null` when it is missing or broken.
  *
- * The fastest core decides: on big.LITTLE chips the little cores run far slower, and the policy
- * compares the device's best core against its own thresholds.
- *
- * The per-cluster [policies] files are read first: they are one file per cluster instead of one
- * per core, and they stay readable while some of a cluster's cores are offline, which the per-core
- * links may not. Only when no policy file gives a number are the per-core files of [cpus] read,
- * the layout of kernels older than the policy directories. [cpus] should list every *present* core,
- * not only the online ones, so a big core that is parked when the app starts is still asked.
- *
- * One limit no file can work around: while every core of a cluster is offline, the kernel refuses
- * to read that cluster's frequency, so it cannot count.
- *
- * Files that are missing, empty or not a number are skipped, so one unreadable file does not hide
- * the others. [readFile] is a parameter so the parsing can be tested without a real `/sys` tree.
+ * The file is newline-terminated and some kernels pad it. Below a plausible phone clock the file is
+ * broken, not slow: the Android emulator reports "2" here, and taking that as 2 kHz would rate any
+ * emulator Low. While every core of a cluster is offline the kernel refuses to read its file.
  */
-internal fun maxCpuFreqKhz(
-    policies: List<String>,
-    cpus: List<Int>,
-    readFile: (String) -> String?,
-): Long? =
-    fastestOf(policies.map(::policyFreqPath), readFile)
-        ?: fastestOf(cpus.map(::cpuFreqPath), readFile)
-
-private fun fastestOf(paths: List<String>, readFile: (String) -> String?): Long? {
-    var fastest: Long? = null
-    for (path in paths) {
-        // The file is newline-terminated and some kernels pad it, so trim before parsing.
-        // Below a plausible phone clock the file is broken, not slow: the Android emulator
-        // reports "2" here, and taking that as 2 kHz would rate any emulator Low.
-        val khz = readFile(path)?.trim()?.toLongOrNull()
-            ?.takeIf { it >= MIN_PLAUSIBLE_KHZ } ?: continue
-        val previous = fastest
-        fastest = if (previous == null || khz > previous) khz else previous
-    }
-    return fastest
-}
+internal fun readKhz(path: String, readFile: (String) -> String?): Long? =
+    readFile(path)?.trim()?.toLongOrNull()?.takeIf { it >= MIN_PLAUSIBLE_KHZ }

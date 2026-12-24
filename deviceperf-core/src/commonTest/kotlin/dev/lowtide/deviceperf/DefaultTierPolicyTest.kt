@@ -3,193 +3,90 @@ package dev.lowtide.deviceperf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+private const val BUDGET = "2xA75@2.0+6xA55@1.8" // Helio G85
+private const val MID_RANGE = "4xA78@2.4+4xA55@1.8" // Snapdragon 778G
+private const val FLAGSHIP = "1xX4@3.3+5xA720@3.15+2xA520@2.27" // Snapdragon 8 Gen 3
+
 class DefaultTierPolicyTest {
-    private fun android(
-        ram: Double? = 8.0,
-        cores: Int? = 8,
-        freq: Long? = 3_000_000,
-        lowRam: Boolean = false,
-        mpc: Int = 0,
-        soc: String? = null,
-        model: String = "X",
-    ) = DeviceSignals(
-        platform = Platform.Android,
-        totalRamBytes = ram?.let { gib(it) },
-        cpuCores = cores,
-        maxCpuFreqKhz = freq,
-        isLowRamDevice = lowRam,
-        mediaPerformanceClass = mpc,
-        socModel = soc,
-        deviceModel = model,
-        manufacturer = "M",
-        osVersion = "14",
-    )
-
-    private fun ios(ram: Double?) = DeviceSignals(
-        platform = Platform.Ios,
-        totalRamBytes = ram?.let { gib(it) },
-        cpuCores = null,
-        maxCpuFreqKhz = null,
-        isLowRamDevice = null,
-        mediaPerformanceClass = null,
-        socModel = null,
-        deviceModel = "iPhone15,2",
-        manufacturer = "Apple",
-        osVersion = "17",
-    )
-
-    private fun decide(s: DeviceSignals, config: TierConfig = TierConfig()) =
-        DefaultTierPolicy.decide(s, config)
-
-    private fun assertDecision(tier: DeviceTier, reason: TierReason, d: TierDecision) {
-        assertEquals(tier, d.tier)
-        assertEquals(reason, d.reason)
-    }
+    private fun assertDecision(
+        tier: DeviceTier,
+        reason: TierReason,
+        signals: DeviceSignals,
+        config: TierConfig = TierConfig(),
+    ) = assertEquals(TierDecision(tier, reason), DefaultTierPolicy.decide(signals, config))
 
     @Test
-    fun override_byModel_wins() {
-        val config = TierConfig(overrides = mapOf("X" to DeviceTier.High))
-        assertDecision(DeviceTier.High, TierReason.Override("X"), decide(android(ram = 2.0), config))
-    }
+    fun override_byModel_wins() = assertDecision(
+        DeviceTier.High,
+        TierReason.Override("X"),
+        androidDevice(BUDGET, ramGiB = 1.8, lowRam = true),
+        TierConfig(overrides = mapOf("X" to DeviceTier.High)),
+    )
 
     @Test
-    fun override_bySoc() {
-        val config = TierConfig(overrides = mapOf("soc:MT6765" to DeviceTier.Mid))
-        val d = decide(android(ram = 2.0, soc = "MT6765"), config)
-        assertDecision(DeviceTier.Mid, TierReason.Override("soc:MT6765"), d)
-    }
+    fun override_bySoc() = assertDecision(
+        DeviceTier.Mid,
+        TierReason.Override("soc:MT6765"),
+        androidDevice(BUDGET, soc = "MT6765"),
+        TierConfig(overrides = mapOf("soc:MT6765" to DeviceTier.Mid)),
+    )
 
     @Test
     fun lowRamFlag_isLow() =
-        assertDecision(DeviceTier.Low, TierReason.LowRamFlag, decide(android(ram = 8.0, lowRam = true)))
+        assertDecision(DeviceTier.Low, TierReason.LowRamFlag, androidDevice(FLAGSHIP, lowRam = true))
 
     @Test
-    fun mpcPositive_isHigh() = assertDecision(
+    fun highPerformanceClass_isHigh_evenWhenTheScoresSayMid() = assertDecision(
         DeviceTier.High,
-        TierReason.MediaPerformanceClass(34),
-        decide(android(ram = 5.5, mpc = 34)),
+        TierReason.MediaPerformanceClass(31),
+        androidDevice(MID_RANGE, mpc = 31),
     )
 
     @Test
-    fun android_4gb_isLow() = assertDecision(
-        DeviceTier.Low,
-        TierReason.Heuristic(4, "ram"),
-        decide(android(ram = 3.6, freq = 2_200_000)),
-    )
-
-    @Test
-    fun android_4cores_isLow() = assertDecision(
-        DeviceTier.Low,
-        TierReason.Heuristic(8, "cores"),
-        decide(android(ram = 7.4, cores = 4, freq = 3_000_000)),
-    )
-
-    @Test
-    fun android_slowCpu_isLow() = assertDecision(
-        DeviceTier.Low,
-        TierReason.Heuristic(8, "cpu-freq"),
-        decide(android(ram = 7.4, freq = 1_800_000)),
-    )
-
-    @Test
-    fun android_lowSoc_isLow() = assertDecision(
-        DeviceTier.Low,
-        TierReason.Heuristic(8, "soc"),
-        decide(android(ram = 7.4, freq = 2_400_000, soc = "mt6765")),
-    )
-
-    @Test
-    fun android_lowSocWithVariantSuffix_isLow() = assertDecision(
-        DeviceTier.Low,
-        TierReason.Heuristic(8, "soc"),
-        decide(android(ram = 7.4, freq = 2_400_000, soc = "MT6765V/CB")),
-    )
-
-    @Test
-    fun android_socWithMoreDigits_isNotTheListedChip() = assertDecision(
-        DeviceTier.Mid,
-        TierReason.Heuristic(8, "cpu-freq"),
-        decide(android(ram = 7.4, freq = 2_400_000, soc = "MT67650")),
-    )
-
-    @Test
-    fun android_8gb_fast_isHigh() = assertDecision(
-        DeviceTier.High,
-        TierReason.Heuristic(8, null),
-        decide(android(ram = 7.4, freq = 2_841_600)),
-    )
-
-    @Test
-    fun android_8gb_sd685_isMid() = assertDecision(
-        DeviceTier.Mid,
-        TierReason.Heuristic(8, "cpu-freq"),
-        decide(android(ram = 7.4, freq = 2_803_200)),
-    )
-
-    @Test
-    fun android_6gb_fast_isMid() = assertDecision(
-        DeviceTier.Mid,
-        TierReason.Heuristic(6, "ram"),
-        decide(android(ram = 5.5, freq = 3_000_000)),
-    )
-
-    @Test
-    fun unknownFreq_capsAtMid() = assertDecision(
-        DeviceTier.Mid,
-        TierReason.Heuristic(12, "cpu-freq-unknown"),
-        decide(android(ram = 11.0, freq = null)),
-    )
-
-    @Test
-    fun noSignals_isMid() = assertDecision(
-        DeviceTier.Mid,
-        TierReason.Heuristic(null, "no-signals"),
-        decide(android(ram = null, cores = null, freq = null)),
-    )
-
-    @Test
-    fun unknownRam_withOtherSignals_isMid() = assertDecision(
-        DeviceTier.Mid,
-        TierReason.Heuristic(null, "ram-unknown"),
-        decide(android(ram = null, cores = 8, freq = 3_000_000)),
-    )
-
-    @Test
-    fun unknownRam_withSlowCpu_isStillLow() = assertDecision(
-        DeviceTier.Low,
-        TierReason.Heuristic(null, "cpu-freq"),
-        decide(android(ram = null, freq = 1_500_000)),
-    )
-
-    @Test
-    fun zeroRam_isTreatedLikeUnknownRam() {
-        val zero = decide(android(ram = 0.0, cores = 8, freq = 3_000_000))
-        val unknown = decide(android(ram = null, cores = 8, freq = 3_000_000))
-        assertEquals(unknown.tier, zero.tier)
-        assertEquals(unknown.reason, zero.reason)
-        assertDecision(DeviceTier.Mid, TierReason.Heuristic(null, "ram-unknown"), zero)
+    fun lowPerformanceClass_doesNotMakeADeviceHigh() {
+        // Android 17 added 1, 10 and 20 for modest devices; 30 exists on chips like the Helio G96.
+        for (mpc in listOf(1, 10, 20, 30)) {
+            assertDecision(
+                DeviceTier.Low,
+                TierReason.Heuristic(8, "cpu"),
+                androidDevice(BUDGET, mpc = mpc),
+            )
+        }
     }
 
     @Test
-    fun ios_3gb_isLow() =
-        assertDecision(DeviceTier.Low, TierReason.Heuristic(3, "ram"), decide(ios(2.9)))
+    fun android_ramAndCpu_bothDecide() {
+        assertDecision(DeviceTier.Low, TierReason.Heuristic(4, "ram"), androidDevice(FLAGSHIP, 3.6))
+        assertDecision(DeviceTier.Low, TierReason.Heuristic(8, "cpu"), androidDevice(BUDGET, 7.4))
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(6, "ram"), androidDevice(FLAGSHIP, 5.5))
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(8, "cpu"), androidDevice(MID_RANGE, 7.4))
+        assertDecision(DeviceTier.High, TierReason.Heuristic(8, null), androidDevice(FLAGSHIP, 7.4))
+    }
 
     @Test
-    fun ios_4gb_isMid() =
-        assertDecision(DeviceTier.Mid, TierReason.Heuristic(4, "ram"), decide(ios(3.7)))
+    fun missingSignals_neverReachHigh_andNeverForceLow() {
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(12, "cpu-unknown"), androidDevice("", 11.0))
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(null, "ram-unknown"), androidDevice(FLAGSHIP, null))
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(null, "no-signals"), androidDevice("", null))
+        // A reading of 0 bytes is unknown RAM, not a tiny device.
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(null, "ram-unknown"), androidDevice(FLAGSHIP, 0.0))
+        // What is known still counts.
+        assertDecision(DeviceTier.Low, TierReason.Heuristic(null, "cpu"), androidDevice(BUDGET, null))
+    }
 
     @Test
-    fun ios_6gb_isHigh() =
-        assertDecision(DeviceTier.High, TierReason.Heuristic(6, null), decide(ios(5.6)))
-
-    @Test
-    fun ios_unknownRam_isMid() =
-        assertDecision(DeviceTier.Mid, TierReason.Heuristic(null, "no-signals"), decide(ios(null)))
+    fun ios_ramAndChip_bothDecide() {
+        assertDecision(DeviceTier.Low, TierReason.Heuristic(3, "ram"), appleDevice("iPhone11,8", 2.8))
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(4, "ram"), appleDevice("iPhone14,5", 3.7))
+        assertDecision(DeviceTier.High, TierReason.Heuristic(6, null), appleDevice("iPhone14,7", 5.6))
+        assertDecision(DeviceTier.Mid, TierReason.Heuristic(6, "cpu-unknown"), appleDevice("unknown", 5.6))
+    }
 
     @Test
     fun customThresholds_areHonoured() {
-        val config = TierConfig(android = AndroidThresholds(lowMaxRamGb = 3))
-        val d = decide(android(ram = 3.6, freq = 2_200_000), config)
-        assertEquals(DeviceTier.Mid, d.tier)
+        val lenient = TierConfig(
+            android = TierThresholds(highMinRamGb = 6, highSingleCoreMin = 900, highMultiCoreMin = 2500),
+        )
+        assertDecision(DeviceTier.High, TierReason.Heuristic(6, null), androidDevice(MID_RANGE, 5.5), lenient)
     }
 }

@@ -1,17 +1,21 @@
 package dev.lowtide.deviceperf.internal
 
+import dev.lowtide.deviceperf.CpuFeature
 import dev.lowtide.deviceperf.DeviceSignals
 import dev.lowtide.deviceperf.Platform
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.value
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.isiOSAppOnMac
 import platform.darwin.sysctlbyname
 import platform.posix.size_tVar
 
@@ -27,6 +31,14 @@ private const val HW_MACHINE = "hw.machine"
 /** The variable a simulator sets to the model it emulates. */
 private const val SIMULATOR_MODEL_IDENTIFIER = "SIMULATOR_MODEL_IDENTIFIER"
 
+/** The sysctl keys, one per instruction set, that hold 1 when the chip has it. */
+private val FEATURE_KEYS: Map<CpuFeature, String> = mapOf(
+    CpuFeature.DotProd to "hw.optional.arm.FEAT_DotProd",
+    CpuFeature.I8mm to "hw.optional.arm.FEAT_I8MM",
+    CpuFeature.Bf16 to "hw.optional.arm.FEAT_BF16",
+    CpuFeature.Sme2 to "hw.optional.arm.FEAT_SME2",
+)
+
 /**
  * Reads one snapshot of [DeviceSignals] from iOS.
  *
@@ -40,20 +52,58 @@ private const val SIMULATOR_MODEL_IDENTIFIER = "SIMULATOR_MODEL_IDENTIFIER"
  */
 internal class IosSignalReader : SignalReader {
 
-    override fun read(): DeviceSignals = DeviceSignals(
-        platform = Platform.Ios,
-        totalRamBytes = physicalMemory(),
-        cpuCores = cpuCores(),
-        // Not signals on this platform: iOS exposes no maximum clock to apps, and both
-        // "low RAM device" and the media performance class are Android-only notions.
-        maxCpuFreqKhz = null,
-        isLowRamDevice = null,
-        mediaPerformanceClass = null,
-        socModel = null,
-        deviceModel = resolveModel(hwMachine = hwMachine(), simulatorModel = simulatorModel()),
-        manufacturer = text { MANUFACTURER },
-        osVersion = text { osVersion() },
-    )
+    override fun read(): DeviceSignals {
+        val model = model()
+        return DeviceSignals(
+            platform = Platform.Ios,
+            totalRamBytes = physicalMemory(),
+            cpuCores = cpuCores(),
+            // Not signals on this platform: iOS exposes no maximum clock to apps, and both
+            // "low RAM device" and the media performance class are Android-only notions.
+            maxCpuFreqKhz = null,
+            isLowRamDevice = null,
+            mediaPerformanceClass = null,
+            socModel = appleChip(model)?.name,
+            deviceModel = model,
+            manufacturer = text { MANUFACTURER },
+            osVersion = text { osVersion() },
+            cpuFeatures = cpuFeatures(),
+            // iOS has run 64-bit apps only since iOS 11.
+            is64BitProcess = true,
+        )
+    }
+
+    /**
+     * On a Mac the kernel answers `hw.machine` with a fixed iPad identifier (`iPad8,6`), which
+     * would rate a fast Mac as a 2018 tablet, so a Mac is recognized first.
+     */
+    private fun model(): String {
+        val onMac = try {
+            NSProcessInfo.processInfo.isiOSAppOnMac()
+        } catch (t: Throwable) {
+            false
+        }
+        return if (onMac) MAC_MODEL else resolveModel(hwMachine(), simulatorModel())
+    }
+
+    /**
+     * `null` when the OS is too old to name instructions at all. A single key it does not know is
+     * newer than the OS, and so than the chip's known features: it counts as "does not have".
+     */
+    private fun cpuFeatures(): Set<CpuFeature>? {
+        val answers = FEATURE_KEYS.mapValues { (_, key) -> readFlag(key) }
+        if (answers.values.all { it == null }) return null
+        return answers.filterValues { it == true }.keys
+    }
+
+    /** The value of a yes/no sysctl, or `null` when the OS does not know [name]. */
+    @OptIn(ExperimentalForeignApi::class)
+    private fun readFlag(name: String): Boolean? = memScoped {
+        val value = alloc<IntVar>()
+        val size = alloc<size_tVar>()
+        size.value = sizeOf<IntVar>().toULong()
+        if (sysctlbyname(name, value.ptr, size.ptr, null, 0uL) != 0) null else value.value != 0
+    }
 
     /**
      * The physical RAM the OS sees.

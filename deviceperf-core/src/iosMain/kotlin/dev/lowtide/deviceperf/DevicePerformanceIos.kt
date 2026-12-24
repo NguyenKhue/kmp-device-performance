@@ -1,6 +1,7 @@
 package dev.lowtide.deviceperf
 
 import dev.lowtide.deviceperf.internal.DefaultDeviceClassifier
+import dev.lowtide.deviceperf.internal.IosConditionsReader
 import dev.lowtide.deviceperf.internal.IosSignalReader
 import dev.lowtide.deviceperf.internal.NoMpcStore
 import kotlinx.coroutines.CoroutineScope
@@ -41,4 +42,5 @@ public fun DevicePerformance.create(config: TierConfig = TierConfig()): DeviceCl
         // Reading `NSProcessInfo` and the sysctl values is not free, so `profile()` does it off
         // the caller's thread.
         readDispatcher = Dispatchers.Default,
+        conditionsReader = IosConditionsReader(),
     )

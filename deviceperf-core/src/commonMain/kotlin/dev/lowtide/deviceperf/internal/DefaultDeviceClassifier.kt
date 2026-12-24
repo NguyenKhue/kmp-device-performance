@@ -2,6 +2,7 @@ package dev.lowtide.deviceperf.internal
 
 import dev.lowtide.deviceperf.DefaultTierPolicy
 import dev.lowtide.deviceperf.DeviceClassifier
+import dev.lowtide.deviceperf.DeviceConditions
 import dev.lowtide.deviceperf.DeviceProfile
 import dev.lowtide.deviceperf.DeviceSignals
 import dev.lowtide.deviceperf.DeviceTier
@@ -27,6 +28,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Reads one snapshot of the device's signals. */
 internal fun interface SignalReader {
     fun read(): DeviceSignals
+}
+
+/** Reads what the device can do right now. */
+internal fun interface ConditionsReader {
+    fun read(): DeviceConditions
 }
 
 /**
@@ -93,6 +99,7 @@ internal class DefaultDeviceClassifier(
     private val scope: Lazy<CoroutineScope>,
     private val platform: Platform,
     private val readDispatcher: CoroutineDispatcher,
+    private val conditionsReader: ConditionsReader = ConditionsReader { DeviceConditions() },
 ) : DeviceClassifier {
 
     private val memo = AtomicReference<DeviceProfile?>(null)
@@ -102,6 +109,13 @@ internal class DefaultDeviceClassifier(
 
     /** Set when [profileNow] skipped re-asking a stored "no class", for [profile] to do it. */
     private val reaskPending = AtomicBoolean(false)
+
+    override fun conditions(): DeviceConditions =
+        try {
+            conditionsReader.read()
+        } catch (t: Throwable) {
+            DeviceConditions()
+        }
 
     override suspend fun classify(): DeviceTier = profile().tier
 

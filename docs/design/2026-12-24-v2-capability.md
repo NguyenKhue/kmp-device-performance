@@ -1,0 +1,93 @@
+# Thiết kế v2: đo năng lực máy thay vì đoán
+
+Thay §5, §6 và §8 của [bản v1](2026-12-10-architecture.md). Engine (memo, cache MPC, luồng) giữ nguyên.
+
+## 1. Vì sao phải đổi
+
+Đối chiếu với điểm Geekbench 6 (GB6) thật của các SoC Android:
+
+| Cách ước lượng điểm đơn nhân | Sai số trung bình | Cặp chip lệch >25% bị xếp sai |
+|---|---|---|
+| v1: xung nhịp tối đa (đã căn theo luỹ thừa tốt nhất) | 27% | 13,0% |
+| v2: loại nhân × xung nhịp (bỏ từng SoC ra để kiểm chéo) | 4,7% | 0,3% |
+
+(27% và 4,7%: 169 / 157 SoC có số đo Notebookcheck; 13,0% và 0,3%: 254 SoC, tính trên chính tập đã khớp. Kiểm
+chéo trên cùng 157 SoC thì là 8,7% và 0,25%.) Sai khác giữa hai nguồn
+benchmark cho cùng một SoC là 6,2%, nên 4,7% đã ở mức nhiễu của phép đo.
+
+Lỗi khác của v1:
+- Android 17 thêm media performance class 1, 10, 20 (CDD 17 §2.2.7). Mức 1 chỉ cần 1,37 GiB RAM, nên luật
+  "MPC > 0 → High" là sai.
+- iOS chỉ nhìn RAM, bỏ qua chip.
+- Không trả lời được "chạy AI local được không", "đủ cho tính năng X không", "lúc này máy có đang nóng không".
+
+## 2. Mô hình CPU
+
+Mỗi cụm nhân có loại nhân (`CPU implementer` + `CPU part` trong `/proc/cpuinfo`) và xung tối đa (cpufreq).
+
+    đơn nhân = max(điểmMỗiGHz × GHz)
+    đa nhân  = 0,506 × (Σ số nhân × điểmMỗiGHz × GHz)^1,024     (sai số 8,3% khi kiểm chéo 10 phần)
+
+Cùng thang GB6 cho cả iOS, nơi chip tra từ định danh máy (`iPhone17,1` → A18 Pro).
+Nhân Oryon của Qualcomm dùng chung mã cho nhân nhanh và nhân chậm: cụm nhanh nhất của máy là nhân nhanh.
+
+Dự phòng, theo thứ tự: nhân lạ → `58,8 × GHz^2,816` (sai số trung vị 25%, `EstimateBasis.Frequency`);
+không đọc được gì → không có điểm. iPhone mới hơn bảng → điểm của thế hệ mới nhất đã biết, không tụt hạng.
+
+Không đọc GPU: điểm đa nhân đã bám 3DMark Wild Life với tương quan hạng 0,977 (107 SoC), còn đọc tên GPU
+phải dựng một EGL context, đo được 3,5 ms (Galaxy M21) đến 28 ms (Galaxy S25 Ultra).
+
+## 3. Phân hạng
+
+Override → cờ low-RAM = Low → MPC ≥ 31 = High → còn lại:
+
+| Hạng | Android | iOS |
+|---|---|---|
+| Low nếu | RAM ≤ 4 GB **hoặc** đơn nhân < 550 | RAM ≤ 3 GB **hoặc** đơn nhân < 550 |
+| High nếu | RAM ≥ 8 GB **và** đơn nhân ≥ 1300 **và** đa nhân ≥ 3200 | RAM ≥ 6 GB **và** cùng ngưỡng CPU |
+| Mid | còn lại | còn lại |
+
+- 550 nằm ở khoảng trống tự nhiên giữa đời A73 (Snapdragon 685: 476) và đời A76 (Helio G99: 730); mô hình CPU
+  không xếp sai SoC nào trong 254 qua mốc này, còn ngưỡng xung nhịp tốt nhất xếp sai 45.
+- MPC 30 không tính: nó có cả trên chip chậm như Helio G96 (680). MPC 31 bắt đầu từ Dimensity 8100 (1279/4099).
+  MPC 0 nghĩa là "không biết": S25 Ultra trả 0 cả từ build lẫn Play services.
+- 1300/3200 tách Exynos 1480, Snapdragon 865 (~1150–1210) khỏi Tensor G2, Exynos 1580, Snapdragon 7 Gen 4.
+- Bỏ ngưỡng số nhân, ngưỡng xung và danh sách SoC yếu: điểm CPU đã bao hết.
+
+## 4. AI chạy trên máy
+
+`profile.fit(model)` trả lời ba câu: vừa bộ nhớ không, nhanh cỡ nào, có nên bật không.
+
+- **Bộ nhớ cần:** app tự khai nếu đã đo; không thì `1,3 × file + 0,4 GB` (khớp từ các đỉnh đo được đã công bố).
+- **Ngân sách:** một nửa RAM. Con số này luôn nằm dưới hạn mức mềm của Memory Limiter Android 17 ở mọi cỡ RAM
+  thật (máy 4 GB: ~1,75 so với 1,8 GiB). iOS chặn thêm ở 3,3 GiB vì iPhone 8 GB không có entitlement chỉ được
+  ngần ấy. Khi có số đọc trực tiếp (`DeviceConditions.appMemoryRemainingBytes`, iOS) thì dùng số đó.
+- **Thoải mái** khi cần ≤ 70% ngân sách; **sát** khi ≤ 100%.
+- **Tốc độ:** token/giây ≈ băng thông ÷ số byte đọc mỗi token, băng thông GB/s ≈ `0,019 × đa nhân^0,845`,
+  chặn trên 60. So với 18 số đo đã công bố: 17 số lệch dưới 25%, một số lệch 1,8 lần (Phi-2 trên iPhone 12 4 GB,
+  sát trần bộ nhớ). Các số đó đều từ máy cận cao cấp trở lên.
+  Để kiểm máy rẻ, đo riêng một vòng nhân ma trận 4-bit đọc hết 256 MB trọng số bằng CPU: Galaxy M21 (A73, không có
+  dot product) 8,6 GB/s so với 8,1 của công thức; Galaxy S25 Ultra 55,7 so với 45,6. Đó là trần của CPU, engine
+  thật chậm hơn, nên tốc độ trên máy rẻ có thể thấp hơn ước lượng.
+- **Nên bật** khi thoải mái và ≥ 8 token/giây.
+
+Tiến trình 32-bit và máy low-RAM: không hỗ trợ.
+
+## 5. Tính năng và trạng thái
+
+- `profile.check(FeatureRequirements(...))`: khai điều kiện một chỗ, nhận lại đạt hay chưa và **thiếu gì**.
+  Tín hiệu không đọc được được báo riêng (`unknown`), không lặng lẽ coi là đạt.
+- `classifier.conditions()`: nhiệt, tiết kiệm pin, thiếu RAM, hạn mức bộ nhớ còn lại. Không cache.
+- `profile.tierUnder(conditions)`: hạ một bậc khi máy nóng / tiết kiệm pin / thiếu RAM, về Low khi quá nhiệt.
+  Hồ sơ gốc không đổi.
+
+## 6. Cố ý không làm
+
+- **Benchmark lúc chạy:** đo thử trên hai máy, 40–80 ms đầu của mỗi lượt thấp hơn hẳn (M21: 13 → 71 → 119)
+  vì xung chưa lên; muốn đúng phải chiếm một nhân lớn hàng trăm ms lúc mở app.
+- **`advertisedMem`:** S25 Ultra 12 GB trả 16 GB.
+- **`android.hardware.npu`:** S25 Ultra có NPU nhưng không khai cờ này. Vắng cờ không có nghĩa gì.
+- **`MemoryBudgetManager` (Android 37.2):** chưa có máy để thử, tài liệu không nói trả hạn mức mềm hay cứng.
+- **Gemini Nano / Apple Foundation Models:** hỏi thẳng `checkStatus()` / `SystemLanguageModel.availability`;
+  suy từ cấu hình sẽ sai.
+- **Dung lượng trống:** trên iOS là API phải khai lý do trong privacy manifest; app tự hỏi khi cần tải.

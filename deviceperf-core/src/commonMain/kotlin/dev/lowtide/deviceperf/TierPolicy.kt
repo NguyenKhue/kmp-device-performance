@@ -31,7 +31,21 @@ internal fun ramClassGb(totalRamBytes: Long): Int {
     return ceil.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
-/** The built-in rules: overrides, platform flags, then RAM / CPU thresholds. */
+/**
+ * [ramClassGb], or `null` for unknown RAM. Zero and negative readings are unknown too: a device
+ * that reports 0 bytes must not fall into class 1 and be classified Low.
+ */
+internal fun ramClassOrNull(totalRamBytes: Long?): Int? =
+    if (totalRamBytes == null || totalRamBytes <= 0L) null else ramClassGb(totalRamBytes)
+
+/**
+ * The lowest media performance class that says "fast". Android 17 added classes 1, 10 and 20 for
+ * modest devices, and class 30 (Android 11) is also found on slow chips such as the Helio G96, so
+ * those leave the decision to the CPU and RAM.
+ */
+private const val MIN_HIGH_PERFORMANCE_CLASS = 31
+
+/** The built-in rules: overrides, platform flags, then the RAM and CPU thresholds. */
 public object DefaultTierPolicy : TierPolicy {
     override fun decide(signals: DeviceSignals, config: TierConfig): TierDecision {
         config.overrides[signals.deviceModel]?.let {
@@ -41,81 +55,32 @@ public object DefaultTierPolicy : TierPolicy {
             val key = "soc:$soc"
             config.overrides[key]?.let { return TierDecision(it, TierReason.Override(key)) }
         }
-        return when (signals.platform) {
-            Platform.Android -> decideAndroid(signals, config.android)
-            Platform.Ios -> decideIos(signals, config.ios)
-        }
-    }
-
-    private fun decideAndroid(signals: DeviceSignals, t: AndroidThresholds): TierDecision {
         if (signals.isLowRamDevice == true) {
             return TierDecision(DeviceTier.Low, TierReason.LowRamFlag)
         }
         val mpc = signals.mediaPerformanceClass
-        if (mpc != null && mpc > 0) {
+        if (mpc != null && mpc >= MIN_HIGH_PERFORMANCE_CLASS) {
             return TierDecision(DeviceTier.High, TierReason.MediaPerformanceClass(mpc))
         }
-
-        val ram = ramClassOrNull(signals.totalRamBytes)
-        val cores = signals.cpuCores
-        val freq = signals.maxCpuFreqKhz
-
-        if (ram == null && cores == null && freq == null) {
-            return TierDecision(DeviceTier.Mid, TierReason.Heuristic(null, "no-signals"))
+        val thresholds = when (signals.platform) {
+            Platform.Android -> config.android
+            Platform.Ios -> config.ios
         }
+        return byThresholds(ramClassOrNull(signals.totalRamBytes), signals.estimateCpu(), thresholds)
+    }
 
-        val lowBy = when {
-            ram != null && ram <= t.lowMaxRamGb -> "ram"
-            cores != null && cores <= t.lowMaxCores -> "cores"
-            freq != null && freq < t.lowCpuFreqBelowKhz -> "cpu-freq"
-            isLowSoc(signals.socModel, t.lowSocModels) -> "soc"
-            else -> null
+    private fun byThresholds(ram: Int?, cpu: CpuEstimate?, t: TierThresholds): TierDecision {
+        val (tier, limitedBy) = when {
+            ram == null && cpu == null -> DeviceTier.Mid to "no-signals"
+            ram != null && ram <= t.lowMaxRamGb -> DeviceTier.Low to "ram"
+            cpu != null && cpu.singleCore < t.lowSingleCoreBelow -> DeviceTier.Low to "cpu"
+            ram == null -> DeviceTier.Mid to "ram-unknown"
+            ram < t.highMinRamGb -> DeviceTier.Mid to "ram"
+            cpu == null -> DeviceTier.Mid to "cpu-unknown"
+            cpu.singleCore < t.highSingleCoreMin || cpu.multiCore < t.highMultiCoreMin ->
+                DeviceTier.Mid to "cpu"
+            else -> DeviceTier.High to null
         }
-        if (lowBy != null) {
-            return TierDecision(DeviceTier.Low, TierReason.Heuristic(ram, lowBy))
-        }
-
-        val limitedBy = when {
-            ram == null -> "ram-unknown"
-            ram < t.highMinRamGb -> "ram"
-            freq == null -> "cpu-freq-unknown"
-            freq < t.highCpuFreqMinKhz -> "cpu-freq"
-            else -> null
-        }
-        val tier = if (limitedBy == null) DeviceTier.High else DeviceTier.Mid
         return TierDecision(tier, TierReason.Heuristic(ram, limitedBy))
-    }
-
-    /**
-     * Null and non-positive readings both mean "unknown RAM": a device that reports 0 bytes must
-     * not fall into class 1 and be classified Low.
-     */
-    private fun ramClassOrNull(totalRamBytes: Long?): Int? =
-        if (totalRamBytes == null || totalRamBytes <= 0L) null else ramClassGb(totalRamBytes)
-
-    private fun isLowSoc(soc: String?, lowSocModels: Set<String>): Boolean {
-        if (soc == null) return false
-        val upper = soc.uppercase()
-        return lowSocModels.any { matchesSoc(upper, it.uppercase()) }
-    }
-
-    /**
-     * [soc] is [listed], or [listed] plus a variant suffix: OEMs report `MT6765V/CB` for an
-     * MT6765. A digit right after the listed name means a different chip (`MT67650`), not a
-     * variant, so it does not match.
-     */
-    private fun matchesSoc(soc: String, listed: String): Boolean {
-        if (listed.isEmpty() || !soc.startsWith(listed)) return false
-        return soc.length == listed.length || !soc[listed.length].isDigit()
-    }
-
-    private fun decideIos(signals: DeviceSignals, t: IosThresholds): TierDecision {
-        val ram = ramClassOrNull(signals.totalRamBytes)
-            ?: return TierDecision(DeviceTier.Mid, TierReason.Heuristic(null, "no-signals"))
-        return when {
-            ram <= t.lowMaxRamGb -> TierDecision(DeviceTier.Low, TierReason.Heuristic(ram, "ram"))
-            ram >= t.highMinRamGb -> TierDecision(DeviceTier.High, TierReason.Heuristic(ram, null))
-            else -> TierDecision(DeviceTier.Mid, TierReason.Heuristic(ram, "ram"))
-        }
     }
 }

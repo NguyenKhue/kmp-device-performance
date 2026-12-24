@@ -1,6 +1,6 @@
 # Kiến trúc `kmp-device-performance` (bản thiết kế v1)
 
-Ngày: 2026-12-10. Trạng thái: **chờ duyệt**. Dựa trên [docs/research/device-tiering.md](../research/device-tiering.md).
+Ngày: 2026-12-10. Trạng thái: **đã làm; §5, §6 và §8 được thay bằng [v2](2026-12-24-v2-capability.md)**. Dựa trên [docs/research/device-tiering.md](../research/device-tiering.md).
 Hướng: dùng chung cho mọi loại app (theo yêu cầu "thiết kế theo hướng dùng chung").
 
 ## 1. Mục đích và định nghĩa "đúng"

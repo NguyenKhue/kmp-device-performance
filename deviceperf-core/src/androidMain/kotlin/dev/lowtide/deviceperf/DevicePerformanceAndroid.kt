@@ -2,6 +2,7 @@ package dev.lowtide.deviceperf
 
 import android.content.Context
 import android.os.Build
+import dev.lowtide.deviceperf.internal.AndroidConditionsReader
 import dev.lowtide.deviceperf.internal.AndroidSignalReader
 import dev.lowtide.deviceperf.internal.DefaultDeviceClassifier
 import dev.lowtide.deviceperf.internal.SharedPrefsMpcStore
@@ -54,5 +55,6 @@ public fun DevicePerformance.create(
         platform = Platform.Android,
         // sysfs and SharedPreferences are I/O: `profile()` must not do them on the main thread.
         readDispatcher = Dispatchers.IO,
+        conditionsReader = AndroidConditionsReader(appContext),
     )
 }

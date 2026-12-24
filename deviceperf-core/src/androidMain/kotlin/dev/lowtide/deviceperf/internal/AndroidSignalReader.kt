@@ -3,6 +3,8 @@ package dev.lowtide.deviceperf.internal
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Process
+import dev.lowtide.deviceperf.CpuCluster
 import dev.lowtide.deviceperf.DeviceSignals
 import dev.lowtide.deviceperf.Platform
 
@@ -25,17 +27,22 @@ internal class AndroidSignalReader(private val context: Context) : SignalReader 
         val activityManager = activityManager()
         val present = presentCpus()
         val cores = cpuCores(present)
+        val cpuInfo = cpuInfo()
+        val clusters = clusters(present, cores, cpuInfo)
         return DeviceSignals(
             platform = Platform.Android,
             totalRamBytes = totalRamBytes(activityManager),
             cpuCores = cores,
-            maxCpuFreqKhz = fastestCoreKhz(present, cores),
+            maxCpuFreqKhz = clusters.mapNotNull { it.maxFreqKhz }.maxOrNull(),
             isLowRamDevice = isLowRamDevice(activityManager),
             mediaPerformanceClass = mediaPerformanceClass(),
             socModel = socModel(),
             deviceModel = text { Build.MODEL },
             manufacturer = text { Build.MANUFACTURER },
             osVersion = text { Build.VERSION.RELEASE },
+            cpuClusters = clusters,
+            cpuFeatures = cpuInfo?.features,
+            is64BitProcess = is64BitProcess(),
         )
     }
 
@@ -88,14 +95,27 @@ internal class AndroidSignalReader(private val context: Context) : SignalReader 
         return coreCount(runtime, present)
     }
 
-    /** Asks every present core (or, failing that list, the first [cores] ones) and each cluster. */
-    private fun fastestCoreKhz(present: List<Int>?, cores: Int?): Long? {
-        return try {
-            maxCpuFreqKhz(listCpufreqPolicies(), coresToAsk(present, cores), ::readSysFile)
+    private fun cpuInfo(): CpuInfo? =
+        try {
+            readSysFile(CPU_INFO_PATH)?.let(::parseCpuInfo)
         } catch (e: Throwable) {
             null
         }
-    }
+
+    /** Asks every present core (or, failing that list, the first [cores] ones) and each cluster. */
+    private fun clusters(present: List<Int>?, cores: Int?, info: CpuInfo?): List<CpuCluster> =
+        try {
+            cpuClusters(listCpufreqPolicies(), coresToAsk(present, cores), info, ::readSysFile)
+        } catch (e: Throwable) {
+            emptyList()
+        }
+
+    private fun is64BitProcess(): Boolean? =
+        try {
+            Process.is64Bit()
+        } catch (e: Throwable) {
+            null
+        }
 
     /**
      * `MEDIA_PERFORMANCE_CLASS` was added in API 31. Below that the field does not exist, and

@@ -6,16 +6,18 @@
 ![minSdk](https://img.shields.io/badge/minSdk-24-3DDC84?logo=android&logoColor=white)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-**Device tiering for Kotlin Multiplatform.** It classifies the phone your app runs on as `Low`,
-`Mid` or `High` from the hardware it reports: RAM, CPU, SoC and the Android media performance
-class. Use the tier to scale image sizes, animations, preloading and cache budgets to the
-device. Every result comes with the raw signals and the reason it was decided, ready to log.
+**Know what the phone can do, on Android and iOS.** It estimates how fast the device is without
+running a benchmark, places it in `Low`, `Mid` or `High`, and answers the questions an app really
+has: can it run this local AI model, can it afford this feature, and should it slow down right now?
 
 ```kotlin
 val profile = classifier.profile()
-profile.tier     // Low
-profile.reason   // Heuristic(ramClassGb=4, limitedBy=ram)
-profile.signals  // RAM, CPU cores and frequency, SoC, media performance class, model, OS
+
+profile.tier                                    // High
+profile.cpu                                     // singleCore=3136, multiCore=10034 (Geekbench 6 scale)
+profile.fit(LocalModel(fileBytes = 584_417_280))            // Comfortable, ~60 tokens/s, recommended
+profile.check(FeatureRequirements(minRamGb = 8)).isMet      // true
+profile.tierUnder(classifier.conditions())      // Mid while the phone is hot or saving power
 ```
 
 ## Contents
@@ -25,6 +27,10 @@ profile.signals  // RAM, CPU cores and frequency, SoC, media performance class, 
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [`profile()` or `profileNow()`](#profile-or-profilenow)
+- [Can it run local AI?](#can-it-run-local-ai)
+- [Gating a feature](#gating-a-feature)
+- [Adapting while the app runs](#adapting-while-the-app-runs)
+- [How accurate is it?](#how-accurate-is-it)
 - [How a tier is decided](#how-a-tier-is-decided)
 - [Signals](#signals)
 - [Tuning the rules](#tuning-the-rules)
@@ -37,17 +43,18 @@ profile.signals  // RAM, CPU cores and frequency, SoC, media performance class, 
 
 ## Features
 
-- **One API on Android and iOS**: `DeviceClassifier` returns a `DeviceTier`, or a
-  `DeviceProfile` that also carries the signals and the `TierReason` behind the tier.
-- **Explainable**: the reason says whether an override, the low-RAM flag, the media performance
-  class or a threshold decided, and which signal held the device back (`ram`, `cpu-freq`, …).
+- **A speed estimate, not a guess from the clock**: the CPU is recognized by its core designs
+  (Android) or chip (iOS) and scored on the Geekbench 6 scale, comparable across both platforms.
+- **Local AI**: whether a language model fits in memory, and roughly how fast it writes.
+- **Feature gates**: declare what a feature needs in one place; the answer names what is missing.
+- **Live conditions**: heat, power saving, low memory, and (iOS) the memory the app has left.
+- **Explainable**: every profile carries its raw signals and the reason for its tier, ready to log.
 - **Never throws, never hangs**: a signal the platform cannot provide is `null`, and the classifier
   still answers. The only slow signal, Play services, is waited for at most a configurable timeout.
 - **Main-safe**: `profile()` reads the device on a background dispatcher.
 - **Cheap**: the device is read once per classifier; later calls return the remembered profile in
   nanoseconds.
-- **Tunable without a release**: thresholds, a low-end SoC list and per-model or per-SoC
-  overrides live in `TierConfig`, and a custom `TierPolicy` can replace the rules entirely.
+- **Tunable without a release**: thresholds and per-model or per-SoC overrides live in `TierConfig`, and a custom `TierPolicy` can replace the rules entirely.
 - **Small**: `deviceperf-core` depends only on `kotlinx-coroutines-core`, with no Compose and no
   Play services. The Play services source is a separate, optional, Android-only artifact.
 
@@ -57,7 +64,7 @@ profile.signals  // RAM, CPU cores and frequency, SoC, media performance class, 
 |---|---|---|
 | `dev.lowtide.deviceperf:deviceperf-core` | Android, iOS | The classifier, the default rules and the platform signal readers. |
 | `dev.lowtide.deviceperf:deviceperf-play-services` | Android | Optional: reads the media performance class from Google Play services, for devices whose build does not report it. |
-| `sample/` (not published) | Android, iOS | A Compose Multiplatform app that shows the real tier, the reason and every signal. |
+| `sample/` (not published) | Android, iOS | A Compose Multiplatform app that shows everything the library knows about the device. |
 
 Requirements: Android minSdk 24; iOS targets `iosArm64` and `iosSimulatorArm64`. The library is
 built with Kotlin 2.5.0 and kotlinx-coroutines 1.11.0.
@@ -205,31 +212,134 @@ still runs in the background, and its answer is cached for the next launch.
   `profileNow()` leaves that re-ask to the next `profile()` call, so it does not start the
   coroutine machinery on the caller's thread.
 
+## Can it run local AI?
+
+```kotlin
+val model = LocalModel(fileBytes = 2_588_147_712)
+val fit = profile.fit(model, classifier.conditions())
+
+when {
+    fit.isRecommended -> offerOnDeviceModel()
+    fit.memory == ModelMemoryFit.Tight -> offerItWithAWarning()
+    else -> useTheServer()
+}
+```
+
+`fit` answers two things:
+
+- **Does it fit in memory?** `Comfortable`, `Tight`, `TooLarge`, or `Unsupported` for low-RAM devices
+  and 32-bit processes. An app is assumed to get half of the device's RAM (on iOS at most
+  3.3 GiB, what an 8 GB iPhone allows without the increased-memory-limit entitlement; larger devices may
+  allow more). Pass `conditions()`
+  right before loading: on iOS it carries the app's real limit, which then replaces the estimate.
+- **How fast does it write?** `tokensPerSecond`, estimated from the memory bandwidth. Read it as fast,
+  usable or slow rather than as a promise.
+
+`isRecommended` means it fits comfortably and writes at least 8 tokens per second, about reading
+speed. Only the file size is required; a model's page often gives better numbers, and models with
+per-layer embeddings need them, because they read only a part of the file for each token:
+
+```kotlin
+val gemma4E2b = LocalModel(
+    fileBytes = 2_588_147_712,
+    peakMemoryBytes = 1_733_000_000,
+    bytesReadPerToken = 840_000_000,
+)
+```
+
+What the default rules say (12 GB Galaxy S25 Ultra and 4 GB Galaxy M21, read from the sample app):
+
+| Model | S25 Ultra | M21 |
+|---|---|---|
+| Gemma 3 1B (0.6 GB) | recommended, ~60 tokens/s | recommended, ~14 tokens/s |
+| Gemma 4 E2B | recommended, ~54 | tight, ~10 |
+| Gemma 4 E4B | recommended, ~21 | too large |
+| A 7B model, 4-bit (4.1 GB) | tight, ~11 | too large |
+
+For the **system's own** model, ask the system and not this library: ML Kit's `checkStatus()` for
+Gemini Nano, `SystemLanguageModel.default.availability` for Apple's. Free storage for the download is
+not checked either.
+
+## Gating a feature
+
+```kotlin
+val liveVideoEffects = FeatureRequirements(minRamGb = 6, minMultiCore = 2800)
+
+val check = profile.check(liveVideoEffects)
+if (check.isMet) showEffects() else log("effects off: missing=${check.missing} unknown=${check.unknown}")
+```
+
+RAM is the marketed size, so `minRamGb = 8` accepts an 8 GB phone that reports 7.4 GiB. Scores are on
+the Geekbench 6 scale, so any chip's published score tells you where to draw the line:
+
+| | Single core | Multi core |
+|---|---|---|
+| Helio G85, a budget phone | ~420 | ~1 300 |
+| Snapdragon 778G | ~1 000 | ~2 900 |
+| Google Tensor G3 | ~1 700 | ~4 300 |
+| Snapdragon 8 Gen 3 | ~2 200 | ~6 900 |
+| A18 Pro | ~3 300 | ~8 100 |
+
+The multi-core score also stands in for the GPU: across 107 chips the two rank almost identically
+(rank correlation 0.98 with 3DMark Wild Life). `minTier` and `cpuFeatures` (dot product, I8MM, SME2, …)
+can be required too.
+
+## Adapting while the app runs
+
+The profile never changes, but the phone gets hot, saves power and runs out of memory:
+
+```kotlin
+val conditions = classifier.conditions()       // read fresh on every call
+when (profile.tierUnder(conditions)) {         // the tier to act on now
+    DeviceTier.High -> render(fps = 120, effects = true)
+    DeviceTier.Mid -> render(fps = 60, effects = true)
+    DeviceTier.Low -> render(fps = 30, effects = false)
+}
+```
+
+`tierUnder` drops one step while the device is hot, saving power or short of memory, and to `Low`
+when it is too hot. Read the conditions before heavy work and every few seconds during it.
+
+## How accurate is it?
+
+Checked against published Geekbench 6 scores of 157 Android chips, each one left out of the fit while
+it was being estimated:
+
+| Estimating the single-core score | Average error | Clearly different chips ranked the wrong way round |
+|---|---|---|
+| From the maximum clock, as tiering code often does | 27% | 8.7% |
+| This library | 4.7% | 0.25% |
+
+"Clearly different" means scores more than 25% apart. Two benchmark sites disagree with each other by about 6%, so there is little left to gain. The
+multi-core estimate is off by 8% on average. The speed estimate for AI was compared with 18 published
+measurements: 17 are within 25%, one is 1.8 times too high (a 4 GB iPhone at its memory limit). Those
+phones are all upper-range; expect less precision on budget ones.
+
+A core this version does not know is rated by its clock alone, with a typical error of 25%;
+`profile.cpu.basis` tells you when that happened. An iPhone newer than the library is rated like the
+newest one it knows. The data, the fit and what was left out on purpose are in
+[docs/design/2026-12-24-v2-capability.md](docs/design/2026-12-24-v2-capability.md) (Vietnamese).
+
 ## How a tier is decided
 
-Overrides come first, then the platform's own verdicts, then thresholds:
+1. **Overrides**: `TierConfig.overrides[deviceModel]`, then `overrides["soc:<SoC model>"]`.
+2. **Low-RAM flag** (Android): `Low`.
+3. **Media performance class 31 or higher** (Android): `High`. Lower classes decide nothing: Android 17
+   added 1, 10 and 20 for modest devices, and 30 is found on slow chips too. Nor does `0`: a Galaxy
+   S25 Ultra reports it.
+4. **RAM and CPU thresholds** (defaults):
 
-1. **Overrides**: `TierConfig.overrides[deviceModel]`, then `overrides["soc:<SoC model>"]`. An
-   app-supplied exact match wins, reported as `TierReason.Override`.
-2. **Android verdicts**: the low-RAM flag gives `Low`; a media performance class above zero gives
-   `High`.
-3. **Android thresholds** (defaults):
-   - `Low` if the RAM class is ≤ 4 GB, there are ≤ 4 CPU cores, the max CPU frequency is below
-     2.0 GHz, or the SoC is on the low-end list.
-   - `High` if the RAM class is ≥ 8 GB **and** the max CPU frequency is ≥ 2.84 GHz.
-   - Otherwise `Mid`. An unreadable RAM size or CPU frequency never produces `High`: the device
-     lands in `Mid` unless another signal already made it `Low`.
-4. **iOS thresholds** (defaults): `Low` if the RAM class is ≤ 3 GB, `High` if it is ≥ 6 GB,
-   otherwise `Mid`.
+| | Android | iOS |
+|---|---|---|
+| `Low` if | RAM ≤ 4 GB **or** single core < 550 | RAM ≤ 3 GB **or** single core < 550 |
+| `High` if | RAM ≥ 8 GB, single core ≥ 1300 **and** multi core ≥ 3200 | RAM ≥ 6 GB and the same CPU scores |
+| `Mid` | otherwise | otherwise |
 
-**RAM class.** A phone reports less RAM than it is sold with (an 8 GB phone reports about 7.4 GiB),
-so the reported size is rounded **up** to the nearest marketed size: 1, 2, 3, 4, 6, 8, 10, 12, 16 or
-24 GB (3.54 → 4, 6.98 → 8, 13 → 16). That number is `ramClassGb` in the reason.
+An unreadable RAM size or CPU never produces `High`, and never `Low` by itself.
 
-**Low-end SoCs.** The default list is `MT6761`, `MT6762`, `MT6765`, `SDM439`, `SDM450`, `MSM8917`,
-`MSM8937` and `MSM8953`. Matching ignores case and accepts a variant suffix (`MT6765V/CB` matches
-`MT6765`), but not more digits (`MT67650` does not). `Build.SOC_MODEL` exists only on API 31+, so
-on older devices this check never matches. The list is a starting point, not an exhaustive one.
+**RAM class.** A phone reports less RAM than it is sold with, so the reported size is rounded **up** to
+the nearest marketed size: 1, 2, 3, 4, 6, 8, 10, 12, 16 or 24 GB (3.54 → 4, 6.98 → 8, 13 → 16). That
+is `profile.ramClassGb`.
 
 ## Signals
 
@@ -239,29 +349,39 @@ Any signal the platform cannot provide is `null`.
 |---|---|---|
 | Total RAM | `ActivityManager.MemoryInfo.totalMem` | `NSProcessInfo.physicalMemory` |
 | CPU cores | the larger of `Runtime.availableProcessors()` and the cores listed in `/sys/devices/system/cpu/present`, so cores that are offline at the moment still count | `NSProcessInfo.activeProcessorCount` |
-| Max CPU frequency | the highest `cpuinfo_max_freq` of the cpufreq clusters (`cpufreq/policy*`), or of every present core on kernels without them. A reading below 300 MHz counts as unreadable (the Android emulator reports 2 kHz) | `null` (not exposed) |
+| CPU clusters | core designs from `/proc/cpuinfo`, grouping and maximum clocks from `cpufreq/policy*`, or per core on kernels without them. A clock below 300 MHz counts as unreadable (the Android emulator reports 2 kHz) | empty: the chip is known instead |
+| Max CPU frequency | the fastest cluster's | `null` (not exposed) |
+| CPU instructions | `Features` in `/proc/cpuinfo` | `hw.optional.arm.FEAT_*` |
+| 64-bit process | `Process.is64Bit()` | always `true` |
 | Low-RAM device | `ActivityManager.isLowRamDevice` | `null` |
 | Media performance class | `Build.VERSION.MEDIA_PERFORMANCE_CLASS` (API 31+, else `0`), or Play services, whichever is higher | `null` |
-| SoC model | `Build.SOC_MODEL` (API 31+) | `null` |
-| Device model | `Build.MODEL` | `hw.machine`, e.g. `iPhone14,2` |
+| SoC model | `Build.SOC_MODEL` (API 31+) | the chip's name, from the device model (`A18 Pro`) |
+| Device model | `Build.MODEL` | `hw.machine`, e.g. `iPhone14,2`; `Mac` for an iOS app on a Mac |
 | Manufacturer | `Build.MANUFACTURER` | `Apple` |
 | OS version | `Build.VERSION.RELEASE` | `NSProcessInfo.operatingSystemVersion` |
 
+And from `conditions()`:
+
+| Condition | Android | iOS |
+|---|---|---|
+| Thermal | `PowerManager.currentThermalStatus` (API 29+) | `NSProcessInfo.thermalState` |
+| Power saving | `PowerManager.isPowerSaveMode` | `isLowPowerModeEnabled` |
+| Short of memory | `MemoryInfo.lowMemory` | `null` |
+| App memory remaining | `null` | what `os_proc_available_memory()` reports |
+
 ## Tuning the rules
 
-Thresholds, the SoC list, overrides and the Play services timeout are all part of `TierConfig`, so
+Thresholds, overrides and the Play services timeout are all part of `TierConfig`, so
 a correction for your own fleet does not need a new library release:
 
 ```kotlin
-import dev.lowtide.deviceperf.AndroidThresholds
 import dev.lowtide.deviceperf.DeviceTier
-import dev.lowtide.deviceperf.IosThresholds
 import dev.lowtide.deviceperf.TierConfig
+import dev.lowtide.deviceperf.TierThresholds
 import kotlin.time.Duration.Companion.seconds
 
 val config = TierConfig(
-    android = AndroidThresholds(lowMaxRamGb = 4, highMinRamGb = 8, lowMaxCores = 4),
-    ios = IosThresholds(lowMaxRamGb = 3, highMinRamGb = 6),
+    android = TierThresholds(highMinRamGb = 6, highSingleCoreMin = 1000, highMultiCoreMin = 2800),
     overrides = mapOf(
         "Pixel 6" to DeviceTier.High,     // by Build.MODEL / hw.machine
         "soc:MT6765" to DeviceTier.Low,   // by Build.SOC_MODEL
@@ -279,11 +399,12 @@ import dev.lowtide.deviceperf.DeviceTier
 import dev.lowtide.deviceperf.TierDecision
 import dev.lowtide.deviceperf.TierPolicy
 import dev.lowtide.deviceperf.TierReason
+import dev.lowtide.deviceperf.estimateCpu
 
 val policy = TierPolicy { signals, _ ->
-    val cores = signals.cpuCores ?: 0
+    val speed = signals.estimateCpu()?.multiCore ?: 0
     TierDecision(
-        tier = if (cores >= 6) DeviceTier.High else DeviceTier.Mid,
+        tier = if (speed >= 5000) DeviceTier.High else DeviceTier.Mid,
         reason = TierReason.Heuristic(ramClassGb = null, limitedBy = null),
     )
 }
@@ -304,28 +425,29 @@ Measured on a Samsung Galaxy M21 (Exynos 9611, 4 GB, Android 12), with a minifie
 
 | Call | Time |
 |---|---|
-| `create()` + `profileNow()`, first call in a fresh process (main thread) | ~9 ms, mostly class loading |
-| `create()` + `profileNow()`, warm | ~1.4 ms |
-| `profile()`, fresh process, class already cached (background) | ~11 ms |
-| `profile()`, fresh process, first Play services call (background) | ~65 ms |
+| `create()` + `profileNow()`, first call in a fresh process (main thread) | ~13 ms, mostly class loading |
+| `create()` + `profileNow()`, warm | ~2.7 ms |
 | Any later call on the same classifier | ~13 ns (`profileNow()`), ~45 ns (`profile()`) |
+
+A Galaxy S25 Ultra takes ~2.5 ms for the first call and ~0.5 ms warm. `profile()` does the same work in
+the background, plus the wait for Play services the first time.
 
 ## Known limits
 
 - **iOS Simulator** reports the host Mac's RAM, so it usually rates `High` whatever device it
   emulates. To try the other tiers, force one:
   `TierConfig(overrides = mapOf("iPhone15,2" to DeviceTier.Mid))`.
-- **iOS** has no media performance class, SoC model, CPU frequency or low-RAM flag, so iOS tiers
-  come from RAM (and overrides) alone.
+- **iOS devices are recognized by model**, so an unknown model string has no CPU score and lands in
+  `Mid`.
 - **A CPU cluster whose cores are all offline** cannot be read: the kernel refuses to report its
-  frequency. If the big cores are parked when the app starts, the max frequency may be the little
-  cores' frequency.
+  frequency. If the big cores are parked when the app starts, the device looks slower than it is.
 - **Play services** answers `null` when it is missing, too old or failing. That is not an error:
   the device is classified from the other signals.
 
 ## Sample app
 
-`sample/` shows the tier, the reason and every signal on a real device.
+`sample/` shows the tier, the live conditions, which AI models and features the device can run, and
+every signal behind that.
 
 - Android: `./gradlew :sample:androidApp:installDebug`
 - iOS: open `sample/iosApp/iosApp.xcodeproj` in Xcode, set your team in

@@ -8,13 +8,13 @@ public sealed interface TierReason {
     /** The platform reported a low-RAM device. */
     public data object LowRamFlag : TierReason
 
-    /** The platform reported a media performance class above zero. */
+    /** The platform reported a media performance class that only fast devices get (31 or higher). */
     public data class MediaPerformanceClass(val level: Int) : TierReason
 
     /**
-     * The tier came from the threshold rules. [limitedBy] names the first signal that kept the
-     * device from a higher tier (`"ram"`, `"cores"`, `"cpu-freq"`, `"soc"`, `"cpu-freq-unknown"`,
-     * `"ram-unknown"`, `"no-signals"`), or is `null` when nothing limited it.
+     * The tier came from the RAM and CPU thresholds. [limitedBy] names the first signal that kept
+     * the device from a higher tier (`"ram"`, `"cpu"`, `"ram-unknown"`, `"cpu-unknown"`,
+     * `"no-signals"`), or is `null` when nothing limited it.
      */
     public data class Heuristic(val ramClassGb: Int?, val limitedBy: String?) : TierReason
 }
@@ -35,12 +35,24 @@ public class TierDecision(
     override fun toString(): String = "TierDecision(tier=$tier, reason=$reason)"
 }
 
-/** The classified device: its [tier], the [signals] it was based on and the [reason]. */
+/**
+ * The classified device: its [tier], the [signals] it was based on and the [reason].
+ *
+ * The tier is the coarse answer. For a specific decision ask the profile directly: [fit] says
+ * whether it can run a local AI model, [check] whether it meets a feature's requirements, and
+ * [tierUnder] what tier to act on while the device is hot or saving power.
+ */
 public class DeviceProfile(
     public val tier: DeviceTier,
     public val signals: DeviceSignals,
     public val reason: TierReason,
 ) {
+    /** How fast the CPU is, or `null` when the signals do not say. */
+    public val cpu: CpuEstimate? = signals.estimateCpu()
+
+    /** RAM rounded up to the size the device is sold with, in GB; `null` when unknown. */
+    public val ramClassGb: Int? = ramClassOrNull(signals.totalRamBytes)
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is DeviceProfile) return false
@@ -54,5 +66,6 @@ public class DeviceProfile(
         return result
     }
 
-    override fun toString(): String = "DeviceProfile(tier=$tier, signals=$signals, reason=$reason)"
+    override fun toString(): String =
+        "DeviceProfile(tier=$tier, cpu=$cpu, ramClassGb=$ramClassGb, reason=$reason, signals=$signals)"
 }
