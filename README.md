@@ -112,11 +112,11 @@ GitHub Packages' Maven registry accepts classic tokens only.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha01")
+            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha02")
         }
         // Optional, Android only: the artifact has no iOS target.
         androidMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha01")
+            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha02")
         }
     }
 }
@@ -359,6 +359,10 @@ A core this version does not know is rated by its clock alone, with a typical er
 `profile.cpu.basis` tells you when that happened. An iPhone newer than the library is rated like the
 newest one it knows. The data, the fit and what was left out on purpose are in
 [docs/design/2026-12-24-v2-capability.md](docs/design/2026-12-24-v2-capability.md) (Vietnamese).
+
+**Source of the reference scores.** The estimates are calibrated against published Geekbench 6 results.
+The library contains no Geekbench code and runs no benchmark. Geekbench is a trademark of Primate
+Labs Inc.; this project is not affiliated with or endorsed by them.
 
 ## How a tier is decided
 
