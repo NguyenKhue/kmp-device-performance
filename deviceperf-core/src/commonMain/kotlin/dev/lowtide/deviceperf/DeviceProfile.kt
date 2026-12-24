@@ -39,8 +39,9 @@ public class TierDecision(
  * The classified device: its [tier], the [signals] it was based on and the [reason].
  *
  * The tier is the coarse answer. For a specific decision ask the profile directly: [fit] says
- * whether it can run a local AI model, [check] whether it meets a feature's requirements, and
- * [tierUnder] what tier to act on while the device is hot or saving power.
+ * whether it can run a local AI model, [backendsFor] on which hardware, [check] whether it meets a
+ * feature's requirements, and [tierUnder] what tier to act on while the device is hot or saving
+ * power.
  */
 public class DeviceProfile(
     public val tier: DeviceTier,
@@ -49,6 +50,15 @@ public class DeviceProfile(
 ) {
     /** How fast the CPU is, or `null` when the signals do not say. */
     public val cpu: CpuEstimate? = signals.estimateCpu()
+
+    /** The GPU's design, or `null` when the chip is not known. */
+    public val gpu: GpuInfo? by lazy(LazyThreadSafetyMode.PUBLICATION) { signals.identifyGpu() }
+
+    /**
+     * The NPU, or `null` when there is none, or none that an engine this version knows of can use.
+     * To choose where to run a model use [backendsFor].
+     */
+    public val npu: NpuInfo? by lazy(LazyThreadSafetyMode.PUBLICATION) { signals.identifyNpu() }
 
     /** RAM rounded up to the size the device is sold with, in GB; `null` when unknown. */
     public val ramClassGb: Int? = ramClassOrNull(signals.totalRamBytes)
@@ -67,5 +77,6 @@ public class DeviceProfile(
     }
 
     override fun toString(): String =
-        "DeviceProfile(tier=$tier, cpu=$cpu, ramClassGb=$ramClassGb, reason=$reason, signals=$signals)"
+        "DeviceProfile(tier=$tier, cpu=$cpu, gpu=$gpu, npu=$npu, ramClassGb=$ramClassGb, " +
+            "reason=$reason, signals=$signals)"
 }

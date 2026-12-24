@@ -34,8 +34,7 @@ Nhân Oryon của Qualcomm dùng chung mã cho nhân nhanh và nhân chậm: c�
 Dự phòng, theo thứ tự: nhân lạ → `58,8 × GHz^2,816` (sai số trung vị 25%, `EstimateBasis.Frequency`);
 không đọc được gì → không có điểm. iPhone mới hơn bảng → điểm của thế hệ mới nhất đã biết, không tụt hạng.
 
-Không đọc GPU: điểm đa nhân đã bám 3DMark Wild Life với tương quan hạng 0,977 (107 SoC), còn đọc tên GPU
-phải dựng một EGL context, đo được 3,5 ms (Galaxy M21) đến 28 ms (Galaxy S25 Ultra).
+Không chấm điểm GPU; xem mục 4b.
 
 ## 3. Phân hạng
 
@@ -72,6 +71,39 @@ Override → cờ low-RAM = Low → MPC ≥ 31 = High → còn lại:
 - **Nên bật** khi thoải mái và ≥ 8 token/giây.
 
 Tiến trình 32-bit và máy low-RAM: không hỗ trợ.
+
+## 4b. GPU, NPU và nơi chạy model
+
+**Tên, không phải điểm.** `profile.gpu` tra từ mã SoC (Android) hoặc chip (iOS). Không có điểm GPU vì:
+
+- Điểm 3DMark đo được cho hơn 200 chip, nhưng EULA của UL giữ quyền sở hữu kết quả và cấm dựng hệ thống ước
+  lượng hiệu năng tự động từ chúng (mục 2.2 và 5.4). Không đưa số nào của UL vào bảng.
+- Tính từ thông số (số nhân × phép tính mỗi xung × xung nhịp) thì hợp lệ nhưng tệ hơn: xếp ngược 9,7% số cặp chip,
+  so với 3,8% khi suy từ điểm CPU đa nhân (175 chip). Lấy trung bình hai cách: 5,4%. Mỗi hãng đếm phép tính một kiểu.
+- Suy từ CPU sai nhiều ở vài chip: Unisoc T606–T616 chỉ bằng khoảng nửa, Dimensity 9200 và 8350 gấp khoảng 1,7 lần.
+
+Đọc tên GPU lúc chạy phải dựng một EGL context, đo được 3,5 ms (Galaxy M21) đến 28 ms (Galaxy S25 Ultra); tra bảng
+thì không tốn gì. Họ GPU quan trọng hơn tốc độ: OpenCL của llama.cpp bỏ mọi GPU điện thoại trừ Adreno.
+
+**NPU là gợi ý.** `profile.npu.engines` lấy từ mã nguồn LiteRT, ExecuTorch, llama.cpp ngày 2026-12-24 (`Socs.kt`). Chạy được
+hay không còn tùy model có được biên dịch cho đúng chip đó. Android không có API công khai trả lời câu này:
+`NpuManager` của Android 17 chỉ dành cho app hệ thống, còn `NpuCompatibilityChecker` của LiteRT chỉ xem hãng và API level.
+
+**Thứ tự thử** (`backendsFor`), token/giây đọc prompt / sinh chữ, theo model card của LiteRT và arXiv 2607.05475:
+
+| Máy, model | CPU | GPU | NPU |
+|---|---|---|---|
+| Galaxy S26, MNN-Pocket-0.3B, LiteRT-LM | 697 / 87 | 5984 / 120 | 11199 / 158 |
+| Dimensity 9500, Qwen3-0.6B, LiteRT-LM | 165 / 9 | 580 / 21 | 1472 / 36 |
+| Dimensity 8300, Qwen3-0.6B, LiteRT-LM | 95 / 9,3 | 254 / 12,1 | – |
+| Pixel 8a, Qwen3-0.6B, LiteRT-LM | 98 / 13 | 723 / 43 | – |
+| Pixel 11 Pro (PowerVR), MNN-Pocket-0.3B | 247 / 76 | 2864 / 33 | – |
+| Xiaomi 15, Qwen2.5-1.5B, llama.cpp đọc prompt | 329 | 681 | 82 |
+
+- Ngưỡng để GPU đứng trước CPU là máy yếu nhất từng đo thấy GPU thắng: đa nhân 1800 khi đọc prompt (Snapdragon 480/695),
+  3800 khi sinh chữ (Tensor G3, Dimensity 8300; trừ biên cho sai số ước lượng). Dưới đó không có số liệu, nên CPU trước.
+- iPhone: GPU sinh chữ nhanh hơn Neural Engine (38–55 so với 33 token/giây trên iPhone 17 Pro); với ảnh thì ngược lại.
+- Bảng arXiv đọc qua bản trích văn bản bị lỗi vài ô; chỉ dùng để xếp thứ tự.
 
 ## 5. Tính năng và trạng thái
 

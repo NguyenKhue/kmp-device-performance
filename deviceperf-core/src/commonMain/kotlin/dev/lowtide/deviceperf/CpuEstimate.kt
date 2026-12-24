@@ -24,7 +24,9 @@ public enum class EstimateBasis {
  * | Flagship (Snapdragon 8 Gen 3, A17 Pro) | ~2 200–2 900 | ~7 000 |
  *
  * It says how fast the hardware is, not how it feels right now: see [DeviceConditions] for that.
- * [multiCore] also follows GPU speed closely on phones, so it doubles as a coarse GPU signal.
+ * [multiCore] also ranks phone GPUs well, so it doubles as a coarse GPU signal, with exceptions:
+ * a few chips pair their CPU with a much weaker GPU (Unisoc T6xx, about half of what the score
+ * suggests) or a much stronger one (Dimensity 9200 and 8350, about 1.7 times).
  */
 public class CpuEstimate(
     public val singleCore: Int,

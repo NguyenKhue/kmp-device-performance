@@ -133,16 +133,16 @@ internal class AndroidSignalReader(private val context: Context) : SignalReader 
 
     /**
      * `SOC_MODEL` is API 31+ too, and OEMs fill it inconsistently: a blank value or the literal
-     * `"unknown"` carries no more information than a missing one, so both become `null`.
+     * `"unknown"` carries no more information than a missing one. All three cases are left to
+     * `HARDWARE`, which names the chip on some brands.
      */
-    private fun socModel(): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        return try {
-            normalizeSoc(Build.SOC_MODEL)
+    private fun socModel(): String? =
+        try {
+            val named = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) normalizeSoc(Build.SOC_MODEL) else null
+            named ?: socFromHardware(Build.HARDWARE)
         } catch (e: Throwable) {
             null
         }
-    }
 
     private fun normalizeSoc(model: String): String? {
         val trimmed = model.trim()

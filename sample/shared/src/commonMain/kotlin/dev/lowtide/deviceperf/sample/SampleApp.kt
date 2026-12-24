@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.lowtide.deviceperf.AiEngine
+import dev.lowtide.deviceperf.AiTask
 import dev.lowtide.deviceperf.DeviceClassifier
 import dev.lowtide.deviceperf.DeviceConditions
 import dev.lowtide.deviceperf.DeviceProfile
@@ -34,6 +36,7 @@ import dev.lowtide.deviceperf.FeatureRequirements
 import dev.lowtide.deviceperf.LocalModel
 import dev.lowtide.deviceperf.Platform
 import dev.lowtide.deviceperf.TierReason
+import dev.lowtide.deviceperf.backendsFor
 import dev.lowtide.deviceperf.check
 import dev.lowtide.deviceperf.fit
 import dev.lowtide.deviceperf.tierUnder
@@ -100,6 +103,7 @@ private fun TierScreen(classifier: DeviceClassifier) {
                     NowCard(measured, now)
                     ModelsCard(measured, now)
                 }
+                BackendsCard(measured)
                 FeaturesCard(measured)
                 SignalsCard(measured)
             }
@@ -144,6 +148,11 @@ private fun SignalsCard(profile: DeviceProfile) {
         SignalRow("RAM class", profile.ramClassGb?.let { "$it GB" } ?: UNKNOWN)
         SignalRow("CPU single / multi core", profile.cpu?.let { "${it.singleCore} / ${it.multiCore}" } ?: UNKNOWN)
         SignalRow("CPU estimate from", profile.cpu?.basis?.name ?: UNKNOWN)
+        SignalRow("GPU", profile.gpu?.name ?: UNKNOWN)
+        SignalRow(
+            label = "NPU",
+            value = profile.npu?.let { "${it.name} (${it.engines.joinToString()})" } ?: "none an AI engine lists",
+        )
         SignalRow("CPU AI instructions", signals.cpuFeatures?.joinToString()?.ifEmpty { "none" } ?: UNKNOWN)
         SignalRow("64-bit process", yesNo(signals.is64BitProcess))
         SignalRow("CPU cores", signals.cpuCores?.toString() ?: UNKNOWN)
@@ -251,6 +260,18 @@ private fun ModelsCard(profile: DeviceProfile, conditions: DeviceConditions) {
             val speed = fit.tokensPerSecond?.let { ", ~${it.roundToLong()} tokens/s" }.orEmpty()
             val verdict = if (fit.isRecommended) "Recommended" else "Not recommended"
             SignalRow(name, "$verdict\n${fit.memory}$speed")
+        }
+    }
+}
+
+@Composable
+private fun BackendsCard(profile: DeviceProfile) {
+    InfoCard("Where to run AI, in the order to try") {
+        for (engine in AiEngine.entries) {
+            for (task in AiTask.entries) {
+                val order = profile.backendsFor(engine, task)
+                if (order.isNotEmpty()) SignalRow("$engine, $task", order.joinToString())
+            }
         }
     }
 }

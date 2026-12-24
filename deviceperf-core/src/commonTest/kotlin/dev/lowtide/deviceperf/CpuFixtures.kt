@@ -33,6 +33,7 @@ internal fun androidDevice(
     model: String = "X",
     features: Set<CpuFeature>? = null,
     is64Bit: Boolean? = true,
+    osVersion: String = "14",
 ): DeviceSignals {
     val clusters = if (spec.isEmpty()) emptyList() else clusters(spec)
     return DeviceSignals(
@@ -45,7 +46,7 @@ internal fun androidDevice(
         socModel = soc,
         deviceModel = model,
         manufacturer = "M",
-        osVersion = "14",
+        osVersion = osVersion,
         cpuClusters = clusters,
         cpuFeatures = features,
         is64BitProcess = is64Bit,

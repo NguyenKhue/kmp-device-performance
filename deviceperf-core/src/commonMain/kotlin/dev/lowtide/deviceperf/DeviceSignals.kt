@@ -2,6 +2,8 @@ package dev.lowtide.deviceperf
 
 import dev.lowtide.deviceperf.internal.appleChip
 import dev.lowtide.deviceperf.internal.estimateCpu
+import dev.lowtide.deviceperf.internal.socGpu
+import dev.lowtide.deviceperf.internal.socNpu
 
 /** The platform a [DeviceSignals] snapshot was read on. */
 public enum class Platform {
@@ -17,6 +19,7 @@ public enum class Platform {
  * @property mediaPerformanceClass Android's yearly performance level; `0` means the device declares
  *   none, which says nothing about its speed: some flagships declare none.
  * @property socModel the chip: `Build.SOC_MODEL` on Android 12+, the chip's name (`A18 Pro`) on iOS.
+ *   Older Android versions name it only on MediaTek, Exynos and Kirin phones.
  * @property cpuClusters the CPU's core groups; empty on iOS, where the chip is known instead.
  * @property cpuFeatures the AI-relevant instructions the CPU reports, or `null` when unreadable.
  * @property is64BitProcess whether this process is 64-bit; a 32-bit one cannot hold a large model.
@@ -104,4 +107,14 @@ public fun DeviceSignals.estimateCpu(): CpuEstimate? = when (platform) {
     Platform.Android -> estimateCpu(
         cpuClusters.ifEmpty { listOf(CpuCluster(cores = cpuCores ?: 1, maxFreqKhz = maxCpuFreqKhz)) },
     )
+}
+
+internal fun DeviceSignals.identifyGpu(): GpuInfo? = when (platform) {
+    Platform.Ios -> appleChip(deviceModel)?.gpu
+    Platform.Android -> socGpu(socModel)
+}
+
+internal fun DeviceSignals.identifyNpu(): NpuInfo? = when (platform) {
+    Platform.Ios -> appleChip(deviceModel)?.npu
+    Platform.Android -> socNpu(socModel)
 }

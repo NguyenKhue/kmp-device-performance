@@ -16,6 +16,7 @@ val profile = classifier.profile()
 profile.tier                                    // High
 profile.cpu                                     // singleCore=3136, multiCore=10034 (Geekbench 6 scale)
 profile.fit(LocalModel(fileBytes = 584_417_280))            // Comfortable, ~60 tokens/s, recommended
+profile.backendsFor(AiEngine.LiteRt, AiTask.TextGeneration) // [Npu, Gpu, Cpu]
 profile.check(FeatureRequirements(minRamGb = 8)).isMet      // true
 profile.tierUnder(classifier.conditions())      // Mid while the phone is hot or saving power
 ```
@@ -28,6 +29,7 @@ profile.tierUnder(classifier.conditions())      // Mid while the phone is hot or
 - [Quick start](#quick-start)
 - [`profile()` or `profileNow()`](#profile-or-profilenow)
 - [Can it run local AI?](#can-it-run-local-ai)
+- [CPU, GPU or NPU?](#cpu-gpu-or-npu)
 - [Gating a feature](#gating-a-feature)
 - [Adapting while the app runs](#adapting-while-the-app-runs)
 - [How accurate is it?](#how-accurate-is-it)
@@ -46,6 +48,7 @@ profile.tierUnder(classifier.conditions())      // Mid while the phone is hot or
 - **A speed estimate, not a guess from the clock**: the CPU is recognized by its core designs
   (Android) or chip (iOS) and scored on the Geekbench 6 scale, comparable across both platforms.
 - **Local AI**: whether a language model fits in memory, and roughly how fast it writes.
+- **Where to run it**: the order to try CPU, GPU and NPU in, per AI engine and per task.
 - **Feature gates**: declare what a feature needs in one place; the answer names what is missing.
 - **Live conditions**: heat, power saving, low memory, and (iOS) the memory the app has left.
 - **Explainable**: every profile carries its raw signals and the reason for its tier, ready to log.
@@ -262,6 +265,39 @@ For the **system's own** model, ask the system and not this library: ML Kit's `c
 Gemini Nano, `SystemLanguageModel.default.availability` for Apple's. Free storage for the download is
 not checked either.
 
+## CPU, GPU or NPU?
+
+The same model can run on different hardware, and the best choice depends on the engine and on what
+the model is doing. `backendsFor` gives the order to try:
+
+```kotlin
+val order = profile.backendsFor(AiEngine.LiteRt, AiTask.TextGeneration)
+
+for (backend in order) {
+    val engine = tryCreateEngine(backend) ?: continue   // your code; an NPU often refuses a model
+    if (engine.answersCorrectly()) return engine        // a GPU can be fast and wrong
+}
+```
+
+| | LiteRT, reading the prompt | LiteRT, writing text | llama.cpp, writing text |
+|---|---|---|---|
+| Galaxy S25 Ultra (Snapdragon 8 Elite) | NPU, GPU, CPU | NPU, GPU, CPU | CPU, GPU, NPU |
+| Snapdragon 695 | GPU, CPU | CPU, GPU | CPU |
+| Galaxy M21 (Exynos 9611) | CPU, GPU | CPU, GPU | CPU |
+| iPhone 17 Pro | GPU, CPU | GPU, CPU | GPU, CPU |
+
+Take it as an order to try, not a promise:
+
+- **An NPU needs its own model file.** `profile.npu.engines` says which engines list the chip. The model
+  must also be compiled for that chip, and no Android or iOS API can say in advance whether it will run.
+- **A GPU can return wrong text without an error.** Cases are known on every GPU family. Check a known
+  answer once per device, engine version and model.
+- **The CPU always works** if the model fits in memory. Entries after it are expected to be slower.
+
+`profile.gpu` names the GPU and its family, and `profile.npu` the NPU; both are `null` when the chip is not
+in the table. The order comes from published measurements, nearly all from upper-range phones. For
+budget phones there are almost none, so there the CPU comes first.
+
 ## Gating a feature
 
 ```kotlin
@@ -282,8 +318,10 @@ the Geekbench 6 scale, so any chip's published score tells you where to draw the
 | Snapdragon 8 Gen 3 | ~2 200 | ~6 900 |
 | A18 Pro | ~3 300 | ~8 100 |
 
-The multi-core score also stands in for the GPU: across 107 chips the two rank almost identically
-(rank correlation 0.98 with 3DMark Wild Life). `minTier` and `cpuFeatures` (dot product, I8MM, SME2, …)
+The multi-core score also stands in for the GPU, because vendors pair fast CPUs with fast GPUs. It is
+typically within about 20%, but some chips are far off: the GPU of the Unisoc T606 to T616 is about half as
+fast as the score suggests, that of the Dimensity 9200 and 8350 about 1.7 times as fast. For graphics
+that must hold a frame rate, measure frames too. `minTier` and `cpuFeatures` (dot product, I8MM, SME2, …)
 can be required too.
 
 ## Adapting while the app runs
@@ -357,7 +395,7 @@ Any signal the platform cannot provide is `null`.
 | 64-bit process | `Process.is64Bit()` | always `true` |
 | Low-RAM device | `ActivityManager.isLowRamDevice` | `null` |
 | Media performance class | `Build.VERSION.MEDIA_PERFORMANCE_CLASS` (API 31+, else `0`), or Play services, whichever is higher | `null` |
-| SoC model | `Build.SOC_MODEL` (API 31+) | the chip's name, from the device model (`A18 Pro`) |
+| SoC model | `Build.SOC_MODEL` (API 31+), else `Build.HARDWARE` where it names the chip (not on Qualcomm) | the chip's name, from the device model (`A18 Pro`) |
 | Device model | `Build.MODEL` | `hw.machine`, e.g. `iPhone14,2`; `Mac` for an iOS app on a Mac |
 | Manufacturer | `Build.MANUFACTURER` | `Apple` |
 | OS version | `Build.VERSION.RELEASE` | `NSProcessInfo.operatingSystemVersion` |
