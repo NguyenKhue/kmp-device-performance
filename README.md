@@ -71,6 +71,8 @@ built with Kotlin 2.5.0 and kotlinx-coroutines 1.11.0.
 
 ## Installation
 
+This is an alpha: the API may still change between versions.
+
 The artifacts are published to GitHub Packages. GitHub Packages asks for credentials even to read
 a public package, so the build needs a GitHub token with the `read:packages` scope.
 
@@ -107,11 +109,11 @@ GitHub Packages' Maven registry accepts classic tokens only.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0")
+            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha01")
         }
         // Optional, Android only: the artifact has no iOS target.
         androidMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0")
+            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha01")
         }
     }
 }
