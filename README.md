@@ -113,11 +113,11 @@ GitHub Packages' Maven registry accepts classic tokens only.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha03")
+            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha04")
         }
         // Optional, Android only: the artifact has no iOS target.
         androidMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha03")
+            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha04")
         }
     }
 }
