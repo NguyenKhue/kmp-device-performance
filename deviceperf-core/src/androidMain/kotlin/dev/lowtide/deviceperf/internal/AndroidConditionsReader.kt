@@ -1,11 +1,17 @@
 package dev.lowtide.deviceperf.internal
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
 import dev.lowtide.deviceperf.DeviceConditions
 import dev.lowtide.deviceperf.ThermalLevel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 
 /**
  * Reads [DeviceConditions] from the Android framework. Each value is read on its own, so a service
@@ -14,7 +20,7 @@ import dev.lowtide.deviceperf.ThermalLevel
 internal class AndroidConditionsReader(private val context: Context) : ConditionsReader {
 
     override fun read(): DeviceConditions {
-        val power = orNull { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
+        val power = powerManager()
         return DeviceConditions(
             thermal = orNull {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) null
@@ -24,6 +30,30 @@ internal class AndroidConditionsReader(private val context: Context) : Condition
             isLowMemory = orNull { isLowMemory() },
         )
     }
+
+    override fun changes(): Flow<Unit> = callbackFlow {
+        val power = powerManager()
+        val heat = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) null
+        else PowerManager.OnThermalStatusChangedListener { trySend(Unit) }
+        val saving = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                trySend(Unit)
+            }
+        }
+        // Without an executor of our own: Robolectric, which apps test with, knows only this overload.
+        if (heat != null) orNull { power?.addThermalStatusListener(heat) }
+        orNull {
+            context.registerReceiver(saving, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        }
+        trySend(Unit)
+        awaitClose {
+            if (heat != null) orNull { power?.removeThermalStatusListener(heat) }
+            orNull { context.unregisterReceiver(saving) }
+        }
+    }
+
+    private fun powerManager(): PowerManager? =
+        orNull { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
 
     private fun isLowMemory(): Boolean? {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

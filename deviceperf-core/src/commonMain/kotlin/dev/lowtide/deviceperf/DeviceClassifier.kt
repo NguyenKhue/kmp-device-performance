@@ -1,5 +1,7 @@
 package dev.lowtide.deviceperf
 
+import kotlinx.coroutines.flow.Flow
+
 /**
  * Measures the device and places it in a [DeviceTier].
  *
@@ -32,4 +34,24 @@ public interface DeviceClassifier {
      * and never cached; cheap enough to call before heavy work, but not on every frame.
      */
     public fun conditions(): DeviceConditions
+
+    /**
+     * The heat and power saving the platform announces: what they are now, then every change. For
+     * work that goes on for long, such as a camera or a video.
+     *
+     * The two memory values are always `null` here, because no platform announces them and an old
+     * one would mislead: ask [conditions] right before loading something large. Android before 10
+     * reports no heat.
+     *
+     * ```
+     * classifier.conditionsFlow()
+     *     .map { profile.tierUnder(it) }
+     *     .distinctUntilChanged()
+     *     .collect { tier -> camera.useTier(tier) }
+     * ```
+     *
+     * Each collector listens for itself and stops when it is cancelled; share it with `stateIn`
+     * where several need it. It never throws and never ends.
+     */
+    public fun conditionsFlow(): Flow<DeviceConditions>
 }

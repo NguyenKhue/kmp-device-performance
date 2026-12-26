@@ -9,8 +9,14 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSProcessInfoPowerStateDidChangeNotification
 import platform.Foundation.NSProcessInfoThermalState
+import platform.Foundation.NSProcessInfoThermalStateDidChangeNotification
 import platform.Foundation.isLowPowerModeEnabled
 import platform.Foundation.thermalState
 import platform.darwin.KERN_SUCCESS
@@ -29,6 +35,18 @@ internal class IosConditionsReader : ConditionsReader {
         isPowerSaveMode = orNull { NSProcessInfo.processInfo.isLowPowerModeEnabled() },
         appMemoryRemainingBytes = orNull { memoryRemaining() },
     )
+
+    override fun changes(): Flow<Unit> = callbackFlow {
+        // iOS only announces a value that was read before.
+        read()
+        val center = NSNotificationCenter.defaultCenter
+        val observers = listOf(
+            NSProcessInfoThermalStateDidChangeNotification,
+            NSProcessInfoPowerStateDidChangeNotification,
+        ).map { name -> center.addObserverForName(name, `object` = null, queue = null) { trySend(Unit) } }
+        trySend(Unit)
+        awaitClose { observers.forEach(center::removeObserver) }
+    }
 
     // Each target sees every case, but the code shared by the iOS targets cannot and needs the else.
     @Suppress("REDUNDANT_ELSE_IN_WHEN")

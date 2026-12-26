@@ -1,5 +1,6 @@
 package dev.lowtide.deviceperf
 
+import dev.lowtide.deviceperf.internal.ConditionsReader
 import dev.lowtide.deviceperf.internal.DefaultDeviceClassifier
 import dev.lowtide.deviceperf.internal.MpcStore
 import dev.lowtide.deviceperf.internal.SignalReader
@@ -15,7 +16,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -201,7 +206,7 @@ class DefaultDeviceClassifierTest {
     fun storedMpc_isUsed() = runTest(StandardTestDispatcher()) {
         val store = FakeMpcStore(mapOf(BUILD_KEY to 34))
         val reader = FakeSignalReader { androidSignals(mediaPerformanceClass = 0) }
-        val classifier = newClassifier(scope = this, reader = reader, store = store)
+        val classifier = newClassifier(scope = this, reader = reader, mpcSource = FakeMpcSource(null), store = store)
 
         val profile = classifier.profileNow()
 
@@ -600,6 +605,72 @@ class DefaultDeviceClassifierTest {
 
         assertEquals(TierReason.MediaPerformanceClass(33), profile.reason)
         assertEquals(1, decisions)
+    }
+
+    @Test
+    fun withoutASource_theStoreIsNeverOpened() = runTest(StandardTestDispatcher()) {
+        var opened = 0
+        val classifier = DefaultDeviceClassifier(
+            reader = FakeSignalReader { androidSignals() },
+            config = TierConfig(),
+            mpcSource = null,
+            store = object : MpcStore {
+                override fun get(buildKey: String): Int? = null.also { opened++ }
+                override fun put(buildKey: String, mpc: Int) {
+                    opened++
+                }
+            },
+            buildKey = BUILD_KEY,
+            scope = lazyOf(this),
+            platform = Platform.Android,
+            readDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        classifier.profileNow()
+        classifier.profile()
+        assertEquals(0, opened)
+    }
+
+    @Test
+    fun conditionsFlow_tellsNowAndEveryChange_withoutMemory() = runTest(StandardTestDispatcher()) {
+        val changes = MutableSharedFlow<Unit>(replay = 1).apply { tryEmit(Unit) }
+        var now = DeviceConditions(ThermalLevel.Nominal, isPowerSaveMode = false, isLowMemory = true)
+        val reader = object : ConditionsReader {
+            override fun read(): DeviceConditions = now
+            override fun changes(): Flow<Unit> = changes
+        }
+        val classifier = DefaultDeviceClassifier(
+            reader = FakeSignalReader { androidSignals() },
+            config = TierConfig(),
+            mpcSource = null,
+            store = FakeMpcStore(),
+            buildKey = BUILD_KEY,
+            scope = lazyOf(this),
+            platform = Platform.Android,
+            readDispatcher = StandardTestDispatcher(testScheduler),
+            conditionsReader = reader,
+        )
+        val seen = mutableListOf<DeviceConditions>()
+        val collecting = launch { classifier.conditionsFlow().collect { seen += it } }
+        suspend fun becomes(next: DeviceConditions) {
+            now = next
+            changes.emit(Unit)
+            runCurrent()
+        }
+        runCurrent()
+        becomes(DeviceConditions(ThermalLevel.Serious, isPowerSaveMode = false, appMemoryRemainingBytes = 5))
+        // Only memory differs: nothing this flow tells.
+        becomes(DeviceConditions(ThermalLevel.Serious, isPowerSaveMode = false, appMemoryRemainingBytes = 4))
+        becomes(DeviceConditions(ThermalLevel.Serious, isPowerSaveMode = true))
+        assertEquals(
+            listOf(
+                DeviceConditions(ThermalLevel.Nominal, isPowerSaveMode = false),
+                DeviceConditions(ThermalLevel.Serious, isPowerSaveMode = false),
+                DeviceConditions(ThermalLevel.Serious, isPowerSaveMode = true),
+            ),
+            seen,
+        )
+        collecting.cancelAndJoin()
+        assertEquals(0, changes.subscriptionCount.value)
     }
 
     @Test

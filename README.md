@@ -50,7 +50,8 @@ profile.tierUnder(classifier.conditions())      // Mid while the phone is hot or
 - **Local AI**: whether a language model fits in memory, and roughly how fast it writes.
 - **Where to run it**: the order to try CPU, GPU and NPU in, per AI engine and per task.
 - **Feature gates**: declare what a feature needs in one place; the answer names what is missing.
-- **Live conditions**: heat, power saving, low memory, and (iOS) the memory the app has left.
+- **Live conditions**: heat, power saving, low memory, and (iOS) the memory the app has left, read once
+  or followed as a `Flow`.
 - **Explainable**: every profile carries its raw signals and the reason for its tier, ready to log.
 - **Never throws, never hangs**: a signal the platform cannot provide is `null`, and the classifier
   still answers. The only slow signal, Play services, is waited for at most a configurable timeout.
@@ -294,8 +295,10 @@ Take it as an order to try, not a promise:
 
 - **An NPU needs its own model file.** `profile.npu.engines` says which engines list the chip. The model
   must also be compiled for that chip, and no Android or iOS API can say in advance whether it will run.
-- **A GPU can return wrong text without an error.** Cases are known on every GPU family. Check a known
-  answer once per device, engine version and model.
+- **A GPU can return a wrong answer without an error.** Cases are known on every GPU family. Check a known
+  answer once per device, engine version and model. If it is wrong, try full precision before giving up:
+  on a Galaxy M21 and an S25 Ultra an image model failed that check at LiteRT's default 16-bit precision
+  and passed with `GpuOptions(precision = FP32)`.
 - **The CPU always works** if the model fits in memory. Entries after it are expected to be slower, or
   have no measurements that say otherwise.
 - **`Vision` on Android has no rule of its own yet.** When the GPU comes before the CPU is borrowed from
@@ -315,9 +318,13 @@ budget phones there are almost none, so there the CPU comes first.
   saved per run. In one case, a small image model on a Galaxy S25 Ultra, the GPU saved about 24 ms per
   run and took 1.6 s longer to load: it pays off after about 65 runs. At one run every 30 seconds that
   is over half an hour, so the CPU was the better choice.
-- **What else needs the GPU.** Camera, video, maps and games do. On a Galaxy M21 a larger image model took
-  469 ms on the GPU and 874 ms on the CPU when run alone, but next to the camera the GPU dropped the
-  preview from about 30 to 18 frames per second. Measure inside the app, with the camera or video on.
+- **What else needs the GPU.** Camera, video, maps and games do, and that can turn the result around.
+  Measure inside the app, with the camera or video on. On a Galaxy M21:
+
+  | Image model | Alone: CPU / GPU | Beside the camera |
+  |---|---|---|
+  | Small (11 MB int8 / 27 MB fp32) | 113–133 / 86–107 ms | 136–218 / 221–248 ms; preview stays near 30 fps; the GPU loads in 6 s instead of 0.6 |
+  | Large (101 MB int8 / 185 MB fp16) | 874 / 469 ms | on the GPU the preview drops from about 30 to 18 fps |
 
 To save memory, release the model when the app leaves the screen (on Android,
 `onTrimMemory(TRIM_MEMORY_UI_HIDDEN)`) and load it again when it is needed.
@@ -371,7 +378,19 @@ when (profile.tierUnder(conditions)) {         // the tier to act on now
 ```
 
 `tierUnder` drops one step while the device is hot, saving power or short of memory, and to `Low`
-when it is too hot. Read the conditions before heavy work and every few seconds during it.
+when it is too hot. Read the conditions right before heavy work.
+
+During long work, such as a camera or a video, follow them instead of asking again and again:
+
+```kotlin
+val isHot: StateFlow<Boolean> = classifier.conditionsFlow()
+    .map { now -> now.thermal?.let { it >= ThermalLevel.Serious } == true }
+    .stateIn(scope, SharingStarted.Eagerly, false)
+```
+
+`conditionsFlow()` tells the heat and power saving now and every change after that, from shared code on
+both platforms. The memory values are always `null` in it, because no platform announces them: call
+`conditions()` right before loading something large.
 
 ## How accurate is it?
 
@@ -490,13 +509,14 @@ val config = TierConfig(policy = policy)
 
 ## Threading and performance
 
-`profile()` reads `SharedPreferences` and sysfs on `Dispatchers.IO` on Android and on
+`profile()` reads sysfs, and `SharedPreferences` when there is a Play services source, on `Dispatchers.IO` on Android and on
 `Dispatchers.Default` on iOS, decides there, and then returns to the caller. It can be called
 straight from `lifecycleScope`, `viewModelScope` or a `LaunchedEffect`. The Play services fetch runs
 once per classifier, in the library's own scope, and never blocks a thread.
 
 `profileNow()` cannot dispatch, so it reads on the caller's thread. Apps that watch their startup
-budget can call it as `withContext(Dispatchers.Default) { classifier.profileNow() }`.
+budget can call it as `withContext(Dispatchers.Default) { classifier.profileNow() }`. Without a Play
+services source it touches no disk, so StrictMode has nothing to report.
 
 Measured on a Samsung Galaxy M21 (Exynos 9611, 4 GB, Android 12), with a minified release build:
 

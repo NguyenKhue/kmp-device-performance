@@ -40,8 +40,10 @@ public enum class AiBackend {
 /**
  * The slowest CPU, on the [CpuEstimate.multiCore] scale, whose phone has a GPU that was measured to
  * beat it at reading a prompt (Snapdragon 480 and 695). [AiTask.Vision] borrows it. A slower phone's
- * GPU can win there too when the model runs alone (Exynos 9611: 469 against 874 ms per image), but
- * next to a camera preview that GPU made the preview stutter, so the CPU stays first below this.
+ * GPU can win there too when the model runs alone (Exynos 9611: 469 against 874 ms per image for a
+ * large model, about 95 against 125 for a small one). Beside a camera preview it did not: the large
+ * model made the preview stutter and the small one became slower than on the CPU. So the CPU stays
+ * first below this.
  */
 private const val MIN_CPU_FOR_GPU = 1800
 

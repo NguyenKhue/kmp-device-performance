@@ -20,8 +20,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -33,6 +39,15 @@ internal fun interface SignalReader {
 /** Reads what the device can do right now. */
 internal fun interface ConditionsReader {
     fun read(): DeviceConditions
+
+    /**
+     * Emits when heat or power saving may have changed, and once as soon as it is listening, so
+     * that no change falls between the first [read] and the listening.
+     */
+    fun changes(): Flow<Unit> = flow {
+        emit(Unit)
+        awaitCancellation()
+    }
 }
 
 /**
@@ -116,6 +131,15 @@ internal class DefaultDeviceClassifier(
         } catch (t: Throwable) {
             DeviceConditions()
         }
+
+    override fun conditionsFlow(): Flow<DeviceConditions> =
+        conditionsReader.changes()
+            .conflate()
+            .map {
+                val now = conditions()
+                DeviceConditions(thermal = now.thermal, isPowerSaveMode = now.isPowerSaveMode)
+            }
+            .distinctUntilChanged()
 
     override suspend fun classify(): DeviceTier = profile().tier
 
@@ -298,8 +322,9 @@ internal class DefaultDeviceClassifier(
         osVersion = "unknown",
     )
 
+    /** Without a source nothing is ever stored, so the disk is left alone. */
     private fun storedMpc(): Int? =
-        try {
+        if (mpcSource == null) null else try {
             store.get(buildKey)
         } catch (t: Throwable) {
             null

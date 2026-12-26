@@ -106,6 +106,9 @@ hay không còn tùy model có được biên dịch cho đúng chip đó. Andro
 - `Vision` trên Android mượn ngưỡng 1800 của việc đọc prompt, chưa có số đo riêng. Số đo duy nhất dưới ngưỡng: một model
   ảnh trên Galaxy M21 mất 469 ms trên GPU (fp16), 874 ms trên CPU (int8, 4 luồng) khi chạy riêng, nhưng cạnh camera thì GPU
   kéo khung ngắm từ ~30 xuống 18 khung/giây. Vì vậy CPU vẫn đứng trước, do tranh GPU chứ không phải do nhanh hơn.
+  Đo thêm một model ảnh nhỏ (2026-12-26, M21, LiteRT 2.5.0, trong app camera, đọc liên tục, ba lượt 30 giây mỗi bên): chạy riêng
+  GPU fp32 86–107 ms, CPU int8 113–133; cạnh camera GPU 221–248 ms, CPU 136–218. Khung ngắm hai bên đều 29–30 khung/giây; GPU nạp
+  5,7–6,0 giây so với 0,5–0,7 và thêm khoảng 60 MB RAM. GPU fp16 (mặc định) sai đáp án mẫu (0,899), fp32 đúng (0,999).
 - Không nhận tham số về cách dùng (chạy thưa, dùng chung GPU, file chạy được ở đâu): lọc theo file là một dòng code của
   app, còn hai cái kia chưa đủ số đo để đặt ngưỡng. README hướng dẫn cách tự tính. Xem lại khi có số đo máy tầm trung.
 - Bảng arXiv đọc qua bản trích văn bản bị lỗi vài ô; chỉ dùng để xếp thứ tự.
@@ -116,6 +119,8 @@ hay không còn tùy model có được biên dịch cho đúng chip đó. Andro
   Tín hiệu không đọc được được báo riêng (`unknown`), không lặng lẽ coi là đạt.
   Cờ low-RAM là ngoại lệ trên iOS: ở đó không có cờ này nên luôn đạt, nếu không mọi iPhone đều trượt.
 - `classifier.conditions()`: nhiệt, tiết kiệm pin, thiếu RAM, hạn mức bộ nhớ còn lại. Không cache.
+- `classifier.conditionsFlow()`: nhiệt và tiết kiệm pin, báo khi hệ thống báo. Hai số bộ nhớ luôn `null` vì không nền tảng
+  nào báo khi chúng đổi; giữ số cũ sẽ khiến app tưởng máy vẫn thiếu RAM.
 - `profile.tierUnder(conditions)`: hạ một bậc khi máy nóng / tiết kiệm pin / thiếu RAM, về Low khi quá nhiệt.
   Hồ sơ gốc không đổi.
 

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.Process
+import android.os.StrictMode
 import dev.lowtide.deviceperf.CpuCluster
 import dev.lowtide.deviceperf.DeviceSignals
 import dev.lowtide.deviceperf.Platform
@@ -23,7 +24,20 @@ private const val UNKNOWN = "unknown"
  */
 internal class AndroidSignalReader(private val context: Context) : SignalReader {
 
+    /**
+     * StrictMode reports every opened file as a disk read, but `/sys` and `/proc` are the kernel's
+     * memory: `profileNow()` on the main thread would raise false alarms in the app.
+     */
     override fun read(): DeviceSignals {
+        val policy = StrictMode.allowThreadDiskReads()
+        return try {
+            readSignals()
+        } finally {
+            StrictMode.setThreadPolicy(policy)
+        }
+    }
+
+    private fun readSignals(): DeviceSignals {
         val activityManager = activityManager()
         val present = presentCpus()
         val cores = cpuCores(present)

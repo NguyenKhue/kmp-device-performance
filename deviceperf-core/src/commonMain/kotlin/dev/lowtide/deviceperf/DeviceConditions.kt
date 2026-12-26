@@ -18,8 +18,8 @@ public enum class ThermalLevel {
 /**
  * What the device can do *right now*, as opposed to [DeviceProfile], which never changes.
  *
- * Read it with [DeviceClassifier.conditions] just before starting heavy work and again during long
- * work. A value the platform could not provide is `null`.
+ * Read it with [DeviceClassifier.conditions] just before starting heavy work, and follow it with
+ * [DeviceClassifier.conditionsFlow] during long work. A value the platform could not provide is `null`.
  *
  * @property thermal how hot the device is (Android 10+, iOS).
  * @property isPowerSaveMode the user turned on Battery Saver (Android) or Low Power Mode (iOS).
