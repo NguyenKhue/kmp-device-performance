@@ -6,6 +6,11 @@ import kotlin.math.pow
 /**
  * A language model an app wants to run on the device.
  *
+ * Not for image, sound or embedding models: the default [peakMemoryBytes] adds 0.4 GB for a language
+ * model's working memory, far more than a small image model needs, and a speed in tokens per second
+ * means nothing for them. For those, gate on RAM with [FeatureRequirements] and choose the hardware
+ * with [backendsFor].
+ *
  * Only the file size is needed; the other two default to what an ordinary model of that size needs
  * and should be set when they are known.
  *
@@ -62,7 +67,7 @@ public enum class ModelMemoryFit {
     /** Does not fit: loading it would get the app killed. */
     TooLarge,
 
-    /** The device cannot run local models at all: a low-RAM device, or a 32-bit process. */
+    /** Not a device for local language models: a low-RAM one, or a 32-bit process. */
     Unsupported,
 
     /** The device did not say how much RAM it has, or the model's size is not a real one. */
@@ -129,7 +134,7 @@ private const val COMFORTABLE_SHARE = 0.7
  * credit for it), and while the device is short of memory nothing is better than
  * [ModelMemoryFit.Tight].
  *
- * This is about models the app ships or downloads itself. For the system's own model ask the
+ * This is about language models the app ships or downloads itself; for other kinds see [LocalModel]. For the system's own model ask the
  * system: ML Kit's `checkStatus()` for Gemini Nano, `SystemLanguageModel.availability` on iOS.
  */
 public fun DeviceProfile.fit(model: LocalModel, conditions: DeviceConditions? = null): ModelFit =

@@ -23,7 +23,10 @@ public enum class AiTask {
     /** Writing the answer of a language model: decides the words per second. */
     TextGeneration,
 
-    /** Image, sound and embedding models. */
+    /**
+     * Image, sound and embedding models. On Android there are too few published figures for a rule
+     * of their own, so when the GPU comes before the CPU is decided as for [PromptProcessing].
+     */
     Vision,
 }
 
@@ -36,7 +39,9 @@ public enum class AiBackend {
 
 /**
  * The slowest CPU, on the [CpuEstimate.multiCore] scale, whose phone has a GPU that was measured to
- * beat it at reading a prompt (Snapdragon 480 and 695).
+ * beat it at reading a prompt (Snapdragon 480 and 695). [AiTask.Vision] borrows it. A slower phone's
+ * GPU can win there too when the model runs alone (Exynos 9611: 469 against 874 ms per image), but
+ * next to a camera preview that GPU made the preview stutter, so the CPU stays first below this.
  */
 private const val MIN_CPU_FOR_GPU = 1800
 
@@ -64,8 +69,14 @@ private const val MIN_ANDROID_LITERT_NPU = 12
  *   [NpuInfo].
  * - A GPU can run a model fast and return wrong text without an error; every GPU family has known
  *   cases. Check a known answer once per device, engine version and model.
- * - The CPU works wherever the model fits, so it is always listed. What comes after it is
- *   expected to be slower, and is worth using only to keep the CPU free.
+ * - The CPU works wherever the model fits, so it is always listed. What comes after it is expected
+ *   to be slower, or has no measurements that say otherwise.
+ * - It does not know how the app uses the model. A model that runs rarely, or next to a camera, video
+ *   or game, is often better off on the CPU even when the GPU is listed first: a GPU takes longer
+ *   to load a model, and shares its time with what is on screen.
+ *
+ * It does not know the model file either. Drop what the file cannot run on:
+ * `backendsFor(engine, task).filter { it in supported }`.
  *
  * Empty when the engine does not exist on this platform (Core ML on Android). Whether the model
  * fits in memory is a separate question: see [fit].

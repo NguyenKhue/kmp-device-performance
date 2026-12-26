@@ -27,7 +27,7 @@ internal fun clusters(spec: String): List<CpuCluster> = spec.split('+').map { cl
 internal fun androidDevice(
     spec: String,
     ramGiB: Double? = 7.4,
-    lowRam: Boolean = false,
+    lowRam: Boolean? = false,
     mpc: Int = 0,
     soc: String? = null,
     model: String = "X",

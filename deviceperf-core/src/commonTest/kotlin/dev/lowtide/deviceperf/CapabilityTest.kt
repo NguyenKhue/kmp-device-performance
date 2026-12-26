@@ -50,6 +50,35 @@ class CapabilityTest {
     }
 
     @Test
+    fun check_lowRamDevice_isRefusedOnlyWhenAsked() {
+        // A 3 GB phone its maker declared low-RAM: the RAM size alone lets it through.
+        val declared = androidDevice("8xA53@2.0", ramGiB = 2.7, lowRam = true).profile()
+        assertTrue(declared.check(FeatureRequirements(minRamGb = 3)).isMet)
+        val strict = FeatureRequirements(minRamGb = 3, allowLowRamDevice = false)
+        assertEquals(RequirementCheck(setOf(Requirement.NotLowRam), emptySet()), declared.check(strict))
+        assertTrue(androidDevice("8xA53@2.0", ramGiB = 2.7).profile().check(strict).isMet)
+    }
+
+    @Test
+    fun check_lowRamUnread_isUnknownOnAndroid_andMetOnIos() {
+        val strict = FeatureRequirements(allowLowRamDevice = false)
+        val unread = androidDevice("8xA53@2.0", lowRam = null).profile()
+        assertEquals(RequirementCheck(emptySet(), setOf(Requirement.NotLowRam)), unread.check(strict))
+        // iOS has no such flag, so its null must not fail every iPhone.
+        assertTrue(appleDevice("iPhone17,1", 7.5).profile().check(strict).isMet)
+    }
+
+    @Test
+    fun check_requires64Bit() {
+        val strict = FeatureRequirements(requires64Bit = true)
+        fun device(is64Bit: Boolean?) = androidDevice("8xA53@2.0", is64Bit = is64Bit).profile()
+        assertTrue(device(true).check(strict).isMet)
+        assertEquals(setOf(Requirement.Process64Bit), device(false).check(strict).missing)
+        assertEquals(setOf(Requirement.Process64Bit), device(null).check(strict).unknown)
+        assertTrue(device(false).check(FeatureRequirements()).isMet)
+    }
+
+    @Test
     fun tierUnder_dropsWhileConstrained_andLeavesTheProfileAlone() {
         val constraints = listOf(
             DeviceConditions(thermal = ThermalLevel.Serious),

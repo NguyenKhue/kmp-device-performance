@@ -103,12 +103,18 @@ hay không còn tùy model có được biên dịch cho đúng chip đó. Andro
 - Ngưỡng để GPU đứng trước CPU là máy yếu nhất từng đo thấy GPU thắng: đa nhân 1800 khi đọc prompt (Snapdragon 480/695),
   3800 khi sinh chữ (Tensor G3, Dimensity 8300; trừ biên cho sai số ước lượng). Dưới đó không có số liệu, nên CPU trước.
 - iPhone: GPU sinh chữ nhanh hơn Neural Engine (38–55 so với 33 token/giây trên iPhone 17 Pro); với ảnh thì ngược lại.
+- `Vision` trên Android mượn ngưỡng 1800 của việc đọc prompt, chưa có số đo riêng. Số đo duy nhất dưới ngưỡng: một model
+  ảnh trên Galaxy M21 mất 469 ms trên GPU (fp16), 874 ms trên CPU (int8, 4 luồng) khi chạy riêng, nhưng cạnh camera thì GPU
+  kéo khung ngắm từ ~30 xuống 18 khung/giây. Vì vậy CPU vẫn đứng trước, do tranh GPU chứ không phải do nhanh hơn.
+- Không nhận tham số về cách dùng (chạy thưa, dùng chung GPU, file chạy được ở đâu): lọc theo file là một dòng code của
+  app, còn hai cái kia chưa đủ số đo để đặt ngưỡng. README hướng dẫn cách tự tính. Xem lại khi có số đo máy tầm trung.
 - Bảng arXiv đọc qua bản trích văn bản bị lỗi vài ô; chỉ dùng để xếp thứ tự.
 
 ## 5. Tính năng và trạng thái
 
 - `profile.check(FeatureRequirements(...))`: khai điều kiện một chỗ, nhận lại đạt hay chưa và **thiếu gì**.
   Tín hiệu không đọc được được báo riêng (`unknown`), không lặng lẽ coi là đạt.
+  Cờ low-RAM là ngoại lệ trên iOS: ở đó không có cờ này nên luôn đạt, nếu không mọi iPhone đều trượt.
 - `classifier.conditions()`: nhiệt, tiết kiệm pin, thiếu RAM, hạn mức bộ nhớ còn lại. Không cache.
 - `profile.tierUnder(conditions)`: hạ một bậc khi máy nóng / tiết kiệm pin / thiếu RAM, về Low khi quá nhiệt.
   Hồ sơ gốc không đổi.

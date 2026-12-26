@@ -8,7 +8,7 @@
 
 **Know what the phone can do, on Android and iOS.** It estimates how fast the device is without
 running a benchmark, places it in `Low`, `Mid` or `High`, and answers the questions an app really
-has: can it run this local AI model, can it afford this feature, and should it slow down right now?
+has: can it run this local language model, can it afford this feature, and should it slow down right now?
 
 ```kotlin
 val profile = classifier.profile()
@@ -230,7 +230,11 @@ when {
 }
 ```
 
-`fit` answers two things:
+`fit` is for **language models**. For an image, sound or embedding model its default memory figure is far
+too high and `tokensPerSecond` means nothing: [gate on RAM](#gating-a-feature) instead, and use
+[`backendsFor`](#cpu-gpu-or-npu) with `AiTask.Vision`.
+
+It answers two things:
 
 - **Does it fit in memory?** `Comfortable`, `Tight`, `TooLarge`, or `Unsupported` for low-RAM devices
   and 32-bit processes. An app is assumed to get half of the device's RAM (on iOS at most
@@ -292,11 +296,31 @@ Take it as an order to try, not a promise:
   must also be compiled for that chip, and no Android or iOS API can say in advance whether it will run.
 - **A GPU can return wrong text without an error.** Cases are known on every GPU family. Check a known
   answer once per device, engine version and model.
-- **The CPU always works** if the model fits in memory. Entries after it are expected to be slower.
+- **The CPU always works** if the model fits in memory. Entries after it are expected to be slower, or
+  have no measurements that say otherwise.
+- **`Vision` on Android has no rule of its own yet.** When the GPU comes before the CPU is borrowed from
+  prompt reading.
 
 `profile.gpu` names the GPU and its family, and `profile.npu` the NPU; both are `null` when the chip is not
 in the table. The order comes from published measurements, nearly all from upper-range phones. For
 budget phones there are almost none, so there the CPU comes first.
+
+### When the first entry is not the best one
+
+`backendsFor` knows the device, not how your app uses the model. Three things can change the choice:
+
+- **Which hardware the model file runs on.** Many int8 files are refused by the GPU, and an NPU needs its
+  own. Drop the rest: `order.filter { it in setOf(AiBackend.Cpu) }`.
+- **How often it runs.** A GPU takes longer to load a model, so divide the extra loading time by the time
+  saved per run. In one case, a small image model on a Galaxy S25 Ultra, the GPU saved about 24 ms per
+  run and took 1.6 s longer to load: it pays off after about 65 runs. At one run every 30 seconds that
+  is over half an hour, so the CPU was the better choice.
+- **What else needs the GPU.** Camera, video, maps and games do. On a Galaxy M21 a larger image model took
+  469 ms on the GPU and 874 ms on the CPU when run alone, but next to the camera the GPU dropped the
+  preview from about 30 to 18 frames per second. Measure inside the app, with the camera or video on.
+
+To save memory, release the model when the app leaves the screen (on Android,
+`onTrimMemory(TRIM_MEMORY_UI_HIDDEN)`) and load it again when it is needed.
 
 ## Gating a feature
 
@@ -321,8 +345,17 @@ the Geekbench 6 scale, so any chip's published score tells you where to draw the
 The multi-core score also stands in for the GPU, because vendors pair fast CPUs with fast GPUs. It is
 typically within about 20%, but some chips are far off: the GPU of the Unisoc T606 to T616 is about half as
 fast as the score suggests, that of the Dimensity 9200 and 8350 about 1.7 times as fast. For graphics
-that must hold a frame rate, measure frames too. `minTier` and `cpuFeatures` (dot product, I8MM, SME2, …)
-can be required too.
+that must hold a frame rate, measure frames too.
+
+These can be required too:
+
+- `minTier` and `cpuFeatures` (dot product, I8MM, SME2, …).
+- `allowLowRamDevice = false` refuses phones their maker declared low-RAM. `minRamGb` alone does not: some
+  have 3 GB. iPhones always pass.
+- `requires64Bit = true` for native code or models that need a 64-bit process.
+
+Do not switch AI on and off by `minTier` alone. The tier describes the whole device, and a small model can
+run well on a `Low` one: the Galaxy M21 is `Low` and still runs an 11 MB image model beside its camera.
 
 ## Adapting while the app runs
 

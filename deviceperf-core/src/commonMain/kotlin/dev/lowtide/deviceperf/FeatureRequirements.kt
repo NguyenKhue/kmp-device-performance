@@ -13,6 +13,10 @@ package dev.lowtide.deviceperf
  * @property minSingleCore on the [CpuEstimate] scale: for work one thread does (UI, parsing).
  * @property minMultiCore on the same scale: for parallel work, and a coarse stand-in for the GPU.
  * @property cpuFeatures instructions the feature's native code cannot do without.
+ * @property allowLowRamDevice `false` refuses devices their maker declared low-RAM (Android Go),
+ *   which [minRamGb] does not: some have 3 GB. iOS has no such devices, so there it is always met.
+ * @property requires64Bit the feature needs a 64-bit process: native code built only for 64-bit,
+ *   or more memory than a 32-bit process can address.
  */
 public class FeatureRequirements(
     public val minTier: DeviceTier = DeviceTier.Low,
@@ -20,6 +24,8 @@ public class FeatureRequirements(
     public val minSingleCore: Int = 0,
     public val minMultiCore: Int = 0,
     public val cpuFeatures: Set<CpuFeature> = emptySet(),
+    public val allowLowRamDevice: Boolean = true,
+    public val requires64Bit: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -28,7 +34,9 @@ public class FeatureRequirements(
             minRamGb == other.minRamGb &&
             minSingleCore == other.minSingleCore &&
             minMultiCore == other.minMultiCore &&
-            cpuFeatures == other.cpuFeatures
+            cpuFeatures == other.cpuFeatures &&
+            allowLowRamDevice == other.allowLowRamDevice &&
+            requires64Bit == other.requires64Bit
     }
 
     override fun hashCode(): Int {
@@ -37,12 +45,15 @@ public class FeatureRequirements(
         result = 31 * result + minSingleCore
         result = 31 * result + minMultiCore
         result = 31 * result + cpuFeatures.hashCode()
+        result = 31 * result + allowLowRamDevice.hashCode()
+        result = 31 * result + requires64Bit.hashCode()
         return result
     }
 
     override fun toString(): String =
         "FeatureRequirements(minTier=$minTier, minRamGb=$minRamGb, minSingleCore=$minSingleCore, " +
-            "minMultiCore=$minMultiCore, cpuFeatures=$cpuFeatures)"
+            "minMultiCore=$minMultiCore, cpuFeatures=$cpuFeatures, " +
+            "allowLowRamDevice=$allowLowRamDevice, requires64Bit=$requires64Bit)"
 }
 
 /** The parts of a [FeatureRequirements], for naming the ones a device does not meet. */
@@ -52,6 +63,12 @@ public enum class Requirement {
     SingleCore,
     MultiCore,
     CpuFeatures,
+
+    /** [FeatureRequirements.allowLowRamDevice] is `false`. */
+    NotLowRam,
+
+    /** [FeatureRequirements.requires64Bit]. */
+    Process64Bit,
 }
 
 /**
@@ -91,6 +108,10 @@ public fun DeviceProfile.check(requirements: FeatureRequirements): RequirementCh
         if (actual == null) unknown += requirement else if (actual < needed) missing += requirement
     }
 
+    fun holds(requirement: Requirement, actual: Boolean?) {
+        if (actual == null) unknown += requirement else if (!actual) missing += requirement
+    }
+
     if (tier < requirements.minTier) missing += Requirement.Tier
     atLeast(Requirement.Ram, requirements.minRamGb, ramClassGb)
     atLeast(Requirement.SingleCore, requirements.minSingleCore, cpu?.singleCore)
@@ -103,5 +124,9 @@ public fun DeviceProfile.check(requirements: FeatureRequirements): RequirementCh
             missing += Requirement.CpuFeatures
         }
     }
+    if (!requirements.allowLowRamDevice && signals.platform == Platform.Android) {
+        holds(Requirement.NotLowRam, signals.isLowRamDevice?.not())
+    }
+    if (requirements.requires64Bit) holds(Requirement.Process64Bit, signals.is64BitProcess)
     return RequirementCheck(missing, unknown)
 }
