@@ -8,7 +8,7 @@ plugins {
 
 allprojects {
     group = "dev.lowtide.deviceperf"
-    version = "0.1.0-alpha02"
+    version = "0.1.0-alpha03"
 }
 
 // GitHub Packages of this repository. CI publishes with its own GITHUB_TOKEN; a person publishing
