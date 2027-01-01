@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
  * The classification is done once: the first call reads the platform signals, decides, and keeps
  * the result, so later calls are cheap and always answer the same profile.
  *
- * One case is not settled at once: on Android the kernel tells nothing about a group of cores while
+ * One case is not settled at once: on Android the kernel does not tell what a group of cores is while
  * all of them are offline. Such a profile never calls the CPU slow, and later calls read the device
  * again until every core has answered: first after a second, then after twice as long each time, at
  * most once a minute.

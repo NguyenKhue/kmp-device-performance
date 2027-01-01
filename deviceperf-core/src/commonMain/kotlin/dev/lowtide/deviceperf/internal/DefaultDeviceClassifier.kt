@@ -287,10 +287,16 @@ internal class DefaultDeviceClassifier(
 
     /** Reads the device once more after [old], which lacks the cores that were offline. */
     private fun readAgain(old: Kept): DeviceProfile {
-        val new = compute(staticSignals(), old.profile.signals.mediaPerformanceClass)
-        val isBetter = readCores(new.signals.cpuClusters) > readCores(old.profile.signals.cpuClusters)
+        val signals = staticSignals()
+        val isBetter = readCores(signals.cpuClusters) > readCores(old.profile.signals.cpuClusters)
         val wait = ((old.reread?.after ?: FIRST_REREAD) * 2).coerceAtMost(LONGEST_REREAD)
-        return replace(old, if (isBetter) kept(new, FIRST_REREAD) else kept(old.profile, wait))
+        // The policy, perhaps the app's own, is asked only when there is something new to decide.
+        val new = if (isBetter) {
+            kept(compute(signals, old.profile.signals.mediaPerformanceClass), FIRST_REREAD)
+        } else {
+            kept(old.profile, wait)
+        }
+        return replace(old, new)
     }
 
     private fun kept(profile: DeviceProfile, wait: Duration): Kept {

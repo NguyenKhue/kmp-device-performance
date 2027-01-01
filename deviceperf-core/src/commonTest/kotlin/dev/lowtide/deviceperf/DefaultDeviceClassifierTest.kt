@@ -798,4 +798,30 @@ class DefaultDeviceClassifierTest {
         assertEquals(AWAKE.cpuClusters, whole.signals.cpuClusters)
         assertEquals(1, source.calls)
     }
+
+    @Test
+    fun parkedCores_askTheAppsPolicyAgain_onlyOnceMoreOfThemAnswer() = runTest(StandardTestDispatcher()) {
+        var device = PARKED
+        var decisions = 0
+        val time = TestTimeSource()
+        val policy = TierPolicy { signals, config ->
+            decisions++
+            DefaultTierPolicy.decide(signals, config)
+        }
+        val classifier = newClassifier(
+            scope = this,
+            reader = FakeSignalReader { device },
+            config = TierConfig(policy = policy),
+            timeSource = time,
+        )
+        classifier.profileNow()
+        time += 1.seconds
+        classifier.profileNow()
+        assertEquals(1, decisions)
+
+        device = AWAKE
+        time += 2.seconds
+        assertEquals(DeviceTier.High, classifier.profileNow().tier)
+        assertEquals(2, decisions)
+    }
 }

@@ -5,6 +5,9 @@ import dev.lowtide.deviceperf.internal.isPartlyRead
 /**
  * Decides a [DeviceTier] from [DeviceSignals]. Must not throw: a classifier that catches a throwing
  * policy decides with [DefaultTierPolicy] instead, and nothing in the profile says so.
+ *
+ * A classifier may ask more than once: when callers race for the first profile, and when cores that
+ * were offline answer later (see [DeviceClassifier]). Decide from the arguments alone.
  */
 public fun interface TierPolicy {
     public fun decide(signals: DeviceSignals, config: TierConfig): TierDecision
@@ -76,7 +79,7 @@ public object DefaultTierPolicy : TierPolicy {
         )
     }
 
-    /** The scores of a partly read CPU are the least it can do: they can prove it fast, never slow. */
+    /** A partly read CPU is rated without its offline cores: that can show it is fast, never that it is slow. */
     private fun byThresholds(
         ram: Int?,
         cpu: CpuEstimate?,

@@ -78,8 +78,8 @@ public enum class Requirement {
  *
  * @property missing the requirements the device does not meet.
  * @property unknown the requirements that could not be checked because the device did not provide
- *   the signal, or whose score is too low only while some of its cores are offline. They count as not met; an app that would rather allow the feature then can look at
- *   [missing] alone.
+ *   the signal, and the CPU scores it does not reach while some of its cores are offline. They count
+ *   as not met; an app that would rather allow the feature then can look at [missing] alone.
  */
 public class RequirementCheck(
     public val missing: Set<Requirement>,

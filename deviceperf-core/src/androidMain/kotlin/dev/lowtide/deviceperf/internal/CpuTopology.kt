@@ -11,7 +11,9 @@ internal data class CoreId(val implementer: Int, val part: Int)
 
 /** The parts of `/proc/cpuinfo` this library uses. */
 internal class CpuInfo(
-    /** The design of each listed core, by core number. Offline cores are not listed. */
+    /** The cores the file lists: those online. Some kernels list them without telling their design. */
+    val listed: Set<Int>,
+    /** The design of each listed core, by core number. */
     val cores: Map<Int, CoreId>,
     /** The known instructions the CPU has, or `null` when the file lists none at all. */
     val features: Set<CpuFeature>?,
@@ -32,6 +34,7 @@ private val FEATURE_NAMES: Map<String, CpuFeature> = mapOf(
  * core that lists features has it, because a thread can be moved to any of them.
  */
 internal fun parseCpuInfo(text: String): CpuInfo {
+    val listed = mutableSetOf<Int>()
     val cores = mutableMapOf<Int, CoreId>()
     var common: Set<String>? = null
     var lastFeatures: String? = null
@@ -43,7 +46,7 @@ internal fun parseCpuInfo(text: String): CpuInfo {
         val value = line.substring(colon + 1).trim()
         when (line.substring(0, colon).trim()) {
             "processor" -> {
-                core = value.toIntOrNull()
+                core = value.toIntOrNull()?.also { listed += it }
                 implementer = null
             }
             // Nearly always the same text for every core, so it is taken apart only once.
@@ -64,7 +67,7 @@ internal fun parseCpuInfo(text: String): CpuInfo {
     val features = common?.let { names ->
         FEATURE_NAMES.filterKeys { it in names }.values.toSet()
     }
-    return CpuInfo(cores, features)
+    return CpuInfo(listed, cores, features)
 }
 
 private fun parseHex(value: String): Int? = value.removePrefix("0x").toIntOrNull(radix = 16)
@@ -79,8 +82,10 @@ internal fun policyCoresPath(policy: String): String = "$CPUFREQ_DIR/$policy/rel
  * grouped by design and clock instead. A cluster's design is taken from any of its cores that
  * [info] lists, since a parked core is missing there while its siblings are not.
  *
- * While a whole cluster is offline the kernel refuses to read its clock, or removes its files. It is
- * then listed without a clock, so that the CPU is not taken for only the cores that are awake.
+ * A cluster that is offline as a whole is listed without a clock, so that the CPU is not rated by
+ * only the cores that are awake. Since version 6.1 the kernel refuses to read such a cluster's
+ * clock, and very old ones remove its files. Those between still tell the clock, but nothing tells
+ * the design, and a clock alone rates a fast core far too low; so [info] has the last word.
  */
 internal fun cpuClusters(
     policies: List<String>,
@@ -90,23 +95,47 @@ internal fun cpuClusters(
 ): List<CpuCluster> {
     val ids = info?.cores.orEmpty()
     val fromPolicies = policies.mapNotNull { policy ->
-        val members = readFile(policyCoresPath(policy))
-            ?.trim()?.split(' ')?.mapNotNull { it.toIntOrNull() }.orEmpty()
+        val members = parseCores(readFile(policyCoresPath(policy)))
         if (members.isEmpty()) return@mapNotNull null
         val id = members.firstNotNullOfOrNull { ids[it] }
-        CpuCluster(members.size, readKhz(policyFreqPath(policy), readFile), id?.implementer, id?.part)
+        val khz = if (members.all { info.isOffline(it) }) null else readKhz(policyFreqPath(policy), readFile)
+        CpuCluster(members.size, khz, id?.implementer, id?.part)
     }
     val clusters = if (fromPolicies.any { it.maxFreqKhz != null }) {
         val left = cpus.size - fromPolicies.sumOf { it.cores }
         if (left > 0) fromPolicies + CpuCluster(left, null) else fromPolicies
     } else {
-        val groups = cpus.groupBy { cpu -> ids[cpu] to readKhz(cpuFreqPath(cpu), readFile) }
-        val anyClock = groups.keys.any { (_, khz) -> khz != null }
-        groups.filterKeys { (id, khz) -> id != null || khz != null || anyClock }
-            .map { (key, members) ->
-                val (id, khz) = key
-                CpuCluster(members.size, khz, id?.implementer, id?.part)
-            }
+        clustersByCore(cpus, info, readFile)
     }
     return clusters.sortedBy { it.maxFreqKhz ?: 0L }
 }
+
+/** Groups [cpus] by design and clock. An offline core counts with a sibling that is awake. */
+private fun clustersByCore(cpus: List<Int>, info: CpuInfo?, readFile: (String) -> String?): List<CpuCluster> {
+    val ids = info?.cores.orEmpty()
+    val clocks = cpus.associateWith { if (info.isOffline(it)) null else readKhz(cpuFreqPath(it), readFile) }
+    val awake = cpus.filter { clocks[it] != null }
+    // Asked only while some cores do not answer: it takes one more file per core.
+    val siblings = if (awake.size == cpus.size) {
+        emptyMap()
+    } else {
+        awake.flatMap { core -> parseCores(readFile(cpuRelatedPath(core))).map { it to core } }.toMap()
+    }
+    return cpus
+        .groupBy { cpu ->
+            val answering = if (clocks[cpu] != null) cpu else siblings[cpu] ?: cpu
+            ids[answering] to clocks[answering]
+        }
+        .filterKeys { (id, khz) -> id != null || khz != null || awake.isNotEmpty() }
+        .map { (key, members) ->
+            val (id, khz) = key
+            CpuCluster(members.size, khz, id?.implementer, id?.part)
+        }
+}
+
+/** Whether `/proc/cpuinfo` lists other cores but not [core]. A file that lists none says nothing. */
+private fun CpuInfo?.isOffline(core: Int): Boolean =
+    this != null && listed.isNotEmpty() && core !in listed
+
+private fun parseCores(text: String?): List<Int> =
+    text?.trim()?.split(' ')?.mapNotNull { it.toIntOrNull() }.orEmpty()

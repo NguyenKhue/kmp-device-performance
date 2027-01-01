@@ -100,7 +100,9 @@ private fun scoreFromClock(ghz: Double): Double = 58.8 * ghz.pow(2.816)
  * A core whose design is not in the table is rated by its clock, but not above a known core that
  * runs at least as fast: vendors give their fastest core the highest clock.
  *
- * A cluster that [isUnread] is left out, so the scores are then the least the CPU can do.
+ * A cluster that [isUnread] is left out, so the scores are then, as a rule, the least the CPU can do.
+ * The exception is a core not in the table: the known core that would have capped it may be the one
+ * left out.
  */
 internal fun estimateCpu(clusters: List<CpuCluster>): CpuEstimate? {
     val rated = clusters.filter { it.cores > 0 && !it.isUnread }
@@ -138,7 +140,7 @@ internal fun estimateCpu(clusters: List<CpuCluster>): CpuEstimate? {
     )
 }
 
-/** The cluster's clock could not be read. That is so while all of its cores are offline. */
+/** The cluster has no usable clock. The Android reader lists it so while all of its cores are offline. */
 private val CpuCluster.isUnread: Boolean
     get() = (maxFreqKhz ?: 0L) < MIN_PLAUSIBLE_KHZ
 

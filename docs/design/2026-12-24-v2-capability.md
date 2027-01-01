@@ -33,10 +33,13 @@ Nhân Oryon của Qualcomm dùng chung mã cho nhân nhanh và nhân chậm: c�
 C2-Pro dùng chung mã `0xd8b` với C1-Pro (theo GCC và `/proc/cpuinfo` của một máy Dimensity 9600 Pro), nên được chấm như C1-Pro;
 chưa có số đo để biết nó nhanh hơn bao nhiêu.
 
-**Cụm nhân đang tắt** (2027-01-02). Khi mọi nhân của một cụm tắt, nhân Linux trả `EBUSY` cho xung tối đa, và các nhân đó
-không có trong `/proc/cpuinfo`. Trước đây cụm này bị bỏ qua: Exynos 1580 tắt bốn nhân lớn, hay Snapdragon 8 Gen 3 tắt sáu, thành
-`Low` tới khi app tắt. Nay cụm vẫn nằm trong danh sách, không có xung; điểm của phần còn lại là mức tối thiểu, nên chỉ
-chứng minh được máy nhanh chứ không chứng minh được máy chậm. Hồ sơ như vậy được đọc lại sau 1, 2, 4… giây, tối đa mỗi phút
+**Cụm nhân đang tắt** (2027-01-02). Khi mọi nhân của một cụm tắt, các nhân đó không có trong `/proc/cpuinfo`, nên không biết
+loại nhân. Xung tối đa thì tùy bản nhân Linux (mã gốc `cpufreq.c`): từ v6.1 trả `EBUSY`, tới v5.15 vẫn đọc được. Trước đây cụm không
+đọc được xung thì bị bỏ qua, cụm còn xung thì bị chấm như nhân lạ: Exynos 1580 tắt bốn nhân lớn, hay Helio G99 tắt hai nhân A76, thành
+`Low` tới khi app tắt. Nay cụm nào `/proc/cpuinfo` không liệt kê nhân nào (trong khi có liệt kê nhân khác) thì vẫn nằm trong danh sách nhưng
+không có xung. Xét theo số thứ tự nhân được liệt kê, không theo mã nhân, vì có máy liệt kê đủ nhân mà không cho mã. Máy không có
+thư mục policy thì nhân tắt được tính chung với nhân anh em đang chạy, theo `related_cpus`. Điểm của phần còn lại thường là mức tối thiểu,
+nên chỉ chứng minh được máy nhanh chứ không chứng minh được máy chậm (ngoại lệ: nhân lạ, khi nhân đã biết để chặn trần cho nó đang tắt). Hồ sơ như vậy được đọc lại sau 1, 2, 4… giây, tối đa mỗi phút
 một lần, vì nhân có thể tắt mãi và người gọi có thể ở luồng chính. Chưa biết máy thật có hay gặp không: `core_ctl` cũ của Qualcomm
 tắt hẳn nhân, bản sau chỉ cho nhân nghỉ.
 

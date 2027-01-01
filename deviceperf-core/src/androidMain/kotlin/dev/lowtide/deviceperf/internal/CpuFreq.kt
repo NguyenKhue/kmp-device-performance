@@ -23,6 +23,9 @@ private const val MAX_CPUS = 1024
 /** The sysfs file where the kernel publishes one core's maximum frequency, in kHz. */
 internal fun cpuFreqPath(core: Int): String = "$CPU_DIR/cpu$core/cpufreq/cpuinfo_max_freq"
 
+/** The file listing the cores of [core]'s cluster, online or not, as `0 1 2 3`. */
+internal fun cpuRelatedPath(core: Int): String = "$CPU_DIR/cpu$core/cpufreq/related_cpus"
+
 /** The file holding the maximum frequency, in kHz, of the cluster [policy] names. */
 internal fun policyFreqPath(policy: String): String = "$CPUFREQ_DIR/$policy/cpuinfo_max_freq"
 
@@ -86,7 +89,7 @@ internal fun coresToAsk(present: List<Int>?, cores: Int?): List<Int> =
  *
  * The file is newline-terminated and some kernels pad it. Below a plausible phone clock the file is
  * broken, not slow: the Android emulator reports "2" here, and taking that as 2 kHz would rate any
- * emulator Low. While every core of a cluster is offline the kernel refuses to read its file.
+ * emulator Low. While every core of a cluster is offline, newer kernels refuse to read its file.
  */
 internal fun readKhz(path: String, readFile: (String) -> String?): Long? =
     readFile(path)?.trim()?.toLongOrNull()?.takeIf { it >= MIN_PLAUSIBLE_KHZ }

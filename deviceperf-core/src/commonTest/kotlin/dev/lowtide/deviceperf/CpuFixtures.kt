@@ -38,25 +38,38 @@ internal fun androidDevice(
     is64Bit: Boolean? = true,
     osVersion: String = "14",
     parked: Int = 0,
-): DeviceSignals {
-    val clusters = (if (parked > 0) listOf(CpuCluster(parked, null)) else emptyList()) +
-        (if (spec.isEmpty()) emptyList() else clusters(spec))
-    return DeviceSignals(
-        platform = Platform.Android,
-        totalRamBytes = ramGiB?.let { gib(it) },
-        cpuCores = clusters.sumOf { it.cores }.takeIf { it > 0 },
-        maxCpuFreqKhz = clusters.mapNotNull { it.maxFreqKhz }.maxOrNull(),
-        isLowRamDevice = lowRam,
-        mediaPerformanceClass = mpc,
-        socModel = soc,
-        deviceModel = model,
-        manufacturer = "M",
-        osVersion = osVersion,
-        cpuClusters = clusters,
-        cpuFeatures = features,
-        is64BitProcess = is64Bit,
-    )
-}
+): DeviceSignals = androidDevice(
+    clusters = (if (parked > 0) listOf(CpuCluster(parked, null)) else emptyList()) +
+        (if (spec.isEmpty()) emptyList() else clusters(spec)),
+    ramGiB, lowRam, mpc, soc, model, features, is64Bit, osVersion,
+)
+
+/** The same, with the CPU as the reader lists it. */
+internal fun androidDevice(
+    clusters: List<CpuCluster>,
+    ramGiB: Double? = 7.4,
+    lowRam: Boolean? = false,
+    mpc: Int = 0,
+    soc: String? = null,
+    model: String = "X",
+    features: Set<CpuFeature>? = null,
+    is64Bit: Boolean? = true,
+    osVersion: String = "14",
+): DeviceSignals = DeviceSignals(
+    platform = Platform.Android,
+    totalRamBytes = ramGiB?.let { gib(it) },
+    cpuCores = clusters.sumOf { it.cores }.takeIf { it > 0 },
+    maxCpuFreqKhz = clusters.mapNotNull { it.maxFreqKhz }.maxOrNull(),
+    isLowRamDevice = lowRam,
+    mediaPerformanceClass = mpc,
+    socModel = soc,
+    deviceModel = model,
+    manufacturer = "M",
+    osVersion = osVersion,
+    cpuClusters = clusters,
+    cpuFeatures = features,
+    is64BitProcess = is64Bit,
+)
 
 internal fun appleDevice(model: String, ramGiB: Double?): DeviceSignals = DeviceSignals(
     platform = Platform.Ios,

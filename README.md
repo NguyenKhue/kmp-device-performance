@@ -113,11 +113,11 @@ GitHub Packages' Maven registry accepts classic tokens only.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha04")
+            implementation("dev.lowtide.deviceperf:deviceperf-core:0.1.0-alpha05")
         }
         // Optional, Android only: the artifact has no iOS target.
         androidMain.dependencies {
-            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha04")
+            implementation("dev.lowtide.deviceperf:deviceperf-play-services:0.1.0-alpha05")
         }
     }
 }
@@ -550,12 +550,14 @@ the background, plus the wait for Play services the first time.
   `TierConfig(overrides = mapOf("iPhone15,2" to DeviceTier.Mid))`.
 - **iOS devices are recognized by model**, so an unknown model string has no CPU score and lands in
   `Mid`.
-- **A CPU cluster whose cores are all offline** cannot be read: the kernel refuses to report its
-  frequency. Until it can be, the device is at least `Mid` as far as its CPU goes, with `cpu-unknown` as the
-  reason unless the other cores are fast enough for `High`; `check` lists a score they do not reach as `unknown`, and
-  `profile.cpu`, `fit` and `backendsFor` count only the cores that answered. Later calls read the device again
-  by themselves: after 1 second, then 2, 4, and so on, at most once a minute. When `profileNow()` does
-  so, it costs its caller about as much as a warm first call (the table above).
+- **A CPU cluster whose cores are all offline** cannot be rated: `/proc/cpuinfo` leaves its cores out, so
+  their design is unknown, and newer kernels (6.1 on) refuse to report its frequency as well. Until it
+  answers, the CPU alone never makes the device `Low`. Where the other cores are not fast enough for
+  `High` the device is `Mid`, with `cpu-unknown` as the reason unless its RAM already limits it; `check`
+  lists a score they do not reach as `unknown`, and `profile.cpu`, `fit` and `backendsFor` count only the
+  cores that answered. Later calls read the device again by themselves: after 1 second, then 2, 4, and so
+  on, at most once a minute. When `profileNow()` does so, it costs its caller about as much as a warm
+  first call (the table above).
 - **Play services** answers `null` when it is missing, too old or failing. That is not an error:
   the device is classified from the other signals.
 
