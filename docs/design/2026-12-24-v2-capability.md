@@ -30,8 +30,18 @@ Mỗi cụm nhân có loại nhân (`CPU implementer` + `CPU part` trong `/proc/
 
 Cùng thang GB6 cho cả iOS, nơi chip tra từ định danh máy (`iPhone17,1` → A18 Pro).
 Nhân Oryon của Qualcomm dùng chung mã cho nhân nhanh và nhân chậm: cụm nhanh nhất của máy là nhân nhanh.
+C2-Pro dùng chung mã `0xd8b` với C1-Pro (theo GCC và `/proc/cpuinfo` của một máy Dimensity 9600 Pro), nên được chấm như C1-Pro;
+chưa có số đo để biết nó nhanh hơn bao nhiêu.
 
-Dự phòng, theo thứ tự: nhân lạ → `58,8 × GHz^2,816` (sai số trung vị 25%, `EstimateBasis.Frequency`);
+**Cụm nhân đang tắt** (2027-01-02). Khi mọi nhân của một cụm tắt, nhân Linux trả `EBUSY` cho xung tối đa, và các nhân đó
+không có trong `/proc/cpuinfo`. Trước đây cụm này bị bỏ qua: Exynos 1580 tắt bốn nhân lớn, hay Snapdragon 8 Gen 3 tắt sáu, thành
+`Low` tới khi app tắt. Nay cụm vẫn nằm trong danh sách, không có xung; điểm của phần còn lại là mức tối thiểu, nên chỉ
+chứng minh được máy nhanh chứ không chứng minh được máy chậm. Hồ sơ như vậy được đọc lại sau 1, 2, 4… giây, tối đa mỗi phút
+một lần, vì nhân có thể tắt mãi và người gọi có thể ở luồng chính. Chưa biết máy thật có hay gặp không: `core_ctl` cũ của Qualcomm
+tắt hẳn nhân, bản sau chỉ cho nhân nghỉ.
+
+Dự phòng, theo thứ tự: nhân lạ → `58,8 × GHz^2,816` (sai số trung vị 25%, `EstimateBasis.Frequency`), nhưng không hơn một
+nhân đã biết trong cùng máy có xung bằng hoặc cao hơn;
 không đọc được gì → không có điểm. iPhone mới hơn bảng → điểm của thế hệ mới nhất đã biết, không tụt hạng.
 
 Không chấm điểm GPU; xem mục 4b.
@@ -122,6 +132,7 @@ hay không còn tùy model có được biên dịch cho đúng chip đó. Andro
 - `classifier.conditionsFlow()`: nhiệt và tiết kiệm pin, báo khi hệ thống báo. Hai số bộ nhớ luôn `null` vì không nền tảng
   nào báo khi chúng đổi; giữ số cũ sẽ khiến app tưởng máy vẫn thiếu RAM.
 - `profile.tierUnder(conditions)`: hạ một bậc khi máy nóng / tiết kiệm pin / thiếu RAM, về Low khi quá nhiệt.
+  `countPowerSaving = false` bỏ qua tiết kiệm pin: app đầu tiên dùng thư viện cần vậy, vì nhiều người bật nó cả ngày.
   Hồ sơ gốc không đổi.
 
 ## 6. Cố ý không làm

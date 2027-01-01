@@ -53,4 +53,25 @@ class CpuEstimateTest {
             estimate(CpuCluster(4, 1_800_000, 0x41, 0xd05), CpuCluster(4, null, 0x41, 0xd41)),
         )
     }
+
+    @Test
+    fun oryon_withAParkedCluster_isNotTakenForTheFastOne() {
+        // A Galaxy S25 Ultra's slow cores report the part number of its fast ones, which are offline.
+        val slowOnly = assertNotNull(androidDevice("6xOryonG2-M@3.53", parked = 2).estimateCpu())
+        assertEquals(1574, slowOnly.singleCore)
+        assertEquals(3136, assertNotNull(androidDevice("2xOryonG2-L@4.4736+6xOryonG2-M@3.5328").estimateCpu()).singleCore)
+    }
+
+    @Test
+    fun unknownCore_isNotRatedAboveAKnownOneThatRunsFaster() {
+        val known = CpuCluster(2, 4_550_000, 0x41, 0xd96) // C2-Ultra
+        val alone = assertNotNull(estimate(known))
+        val both = assertNotNull(estimate(CpuCluster(6, 4_350_000, 0x41, 0xfff), known))
+        assertEquals(alone.singleCore, both.singleCore)
+        assertEquals(EstimateBasis.CoreDesign, both.basis)
+        // One that runs faster than every known core may be a new design, and keeps its own rating.
+        val newer = assertNotNull(estimate(CpuCluster(1, 4_900_000, 0x41, 0xfff), known))
+        assertTrue(newer.singleCore > alone.singleCore, "$newer")
+        assertEquals(EstimateBasis.Frequency, newer.basis)
+    }
 }

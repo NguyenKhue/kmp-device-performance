@@ -1,5 +1,7 @@
 package dev.lowtide.deviceperf
 
+import dev.lowtide.deviceperf.internal.isPartlyRead
+
 /**
  * Decides a [DeviceTier] from [DeviceSignals]. Must not throw: a classifier that catches a throwing
  * policy decides with [DefaultTierPolicy] instead, and nothing in the profile says so.
@@ -11,7 +13,7 @@ public fun interface TierPolicy {
 private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
 
 /** The marketed RAM sizes the OS is compared against; ascending. */
-private val RAM_CLASSES_GB = intArrayOf(1, 2, 3, 4, 6, 8, 10, 12, 16, 24)
+private val RAM_CLASSES_GB = intArrayOf(1, 2, 3, 4, 6, 8, 10, 12, 16, 18, 24)
 
 /**
  * Rounds reported RAM up to the marketed size: the OS reports less than physical RAM, so pick the
@@ -66,19 +68,30 @@ public object DefaultTierPolicy : TierPolicy {
             Platform.Android -> config.android
             Platform.Ios -> config.ios
         }
-        return byThresholds(ramClassOrNull(signals.totalRamBytes), signals.estimateCpu(), thresholds)
+        return byThresholds(
+            ram = ramClassOrNull(signals.totalRamBytes),
+            cpu = signals.estimateCpu(),
+            isCpuPartlyRead = isPartlyRead(signals.cpuClusters),
+            t = thresholds,
+        )
     }
 
-    private fun byThresholds(ram: Int?, cpu: CpuEstimate?, t: TierThresholds): TierDecision {
+    /** The scores of a partly read CPU are the least it can do: they can prove it fast, never slow. */
+    private fun byThresholds(
+        ram: Int?,
+        cpu: CpuEstimate?,
+        isCpuPartlyRead: Boolean,
+        t: TierThresholds,
+    ): TierDecision {
         val (tier, limitedBy) = when {
             ram == null && cpu == null -> DeviceTier.Mid to "no-signals"
             ram != null && ram <= t.lowMaxRamGb -> DeviceTier.Low to "ram"
-            cpu != null && cpu.singleCore < t.lowSingleCoreBelow -> DeviceTier.Low to "cpu"
+            cpu != null && !isCpuPartlyRead && cpu.singleCore < t.lowSingleCoreBelow -> DeviceTier.Low to "cpu"
             ram == null -> DeviceTier.Mid to "ram-unknown"
             ram < t.highMinRamGb -> DeviceTier.Mid to "ram"
             cpu == null -> DeviceTier.Mid to "cpu-unknown"
             cpu.singleCore < t.highSingleCoreMin || cpu.multiCore < t.highMultiCoreMin ->
-                DeviceTier.Mid to "cpu"
+                DeviceTier.Mid to if (isCpuPartlyRead) "cpu-unknown" else "cpu"
             else -> DeviceTier.High to null
         }
         return TierDecision(tier, TierReason.Heuristic(ram, limitedBy))

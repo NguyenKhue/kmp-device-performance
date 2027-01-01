@@ -23,7 +23,10 @@ internal fun clusters(spec: String): List<CpuCluster> = spec.split('+').map { cl
     CpuCluster(count.toInt(), (ghz.toDouble() * 1_000_000).toLong(), implementer, part)
 }
 
-/** An Android device with [ramGiB] of reported RAM and the CPU [spec] describes. */
+/**
+ * An Android device with [ramGiB] of reported RAM and the CPU [spec] describes. [parked] more cores
+ * are offline as a whole cluster, so the kernel tells neither their clock nor their design.
+ */
 internal fun androidDevice(
     spec: String,
     ramGiB: Double? = 7.4,
@@ -34,8 +37,10 @@ internal fun androidDevice(
     features: Set<CpuFeature>? = null,
     is64Bit: Boolean? = true,
     osVersion: String = "14",
+    parked: Int = 0,
 ): DeviceSignals {
-    val clusters = if (spec.isEmpty()) emptyList() else clusters(spec)
+    val clusters = (if (parked > 0) listOf(CpuCluster(parked, null)) else emptyList()) +
+        (if (spec.isEmpty()) emptyList() else clusters(spec))
     return DeviceSignals(
         platform = Platform.Android,
         totalRamBytes = ramGiB?.let { gib(it) },

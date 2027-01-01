@@ -14,7 +14,8 @@ public sealed interface TierReason {
     /**
      * The tier came from the RAM and CPU thresholds. [limitedBy] names the first signal that kept
      * the device from a higher tier (`"ram"`, `"cpu"`, `"ram-unknown"`, `"cpu-unknown"`,
-     * `"no-signals"`), or is `null` when nothing limited it.
+     * `"no-signals"`), or is `null` when nothing limited it. `"cpu-unknown"` is also the answer
+     * while some cores are offline and the others alone do not reach a higher tier.
      */
     public data class Heuristic(val ramClassGb: Int?, val limitedBy: String?) : TierReason
 }
@@ -48,7 +49,10 @@ public class DeviceProfile(
     public val signals: DeviceSignals,
     public val reason: TierReason,
 ) {
-    /** How fast the CPU is, or `null` when the signals do not say. */
+    /**
+     * How fast the CPU is, or `null` when the signals do not say. While some of its cores are offline
+     * (a cluster in [DeviceSignals.cpuClusters] without a clock) it counts only the others.
+     */
     public val cpu: CpuEstimate? = signals.estimateCpu()
 
     /** The GPU's design, or `null` when the chip is not known. */

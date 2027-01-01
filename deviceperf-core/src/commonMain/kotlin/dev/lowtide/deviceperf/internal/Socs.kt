@@ -37,6 +37,7 @@ private val GPU_CHIPS: Map<String, String> = mapOf(
     "Adreno 640" to "SM8150",
     "Adreno 642" to "SM7350",
     "Adreno 642L" to "SM7325",
+    "Adreno 643" to "QCM6490",
     "Adreno 644" to "SM7450",
     "Adreno 650" to "SM8250",
     "Adreno 660" to "SM8350",
@@ -107,6 +108,7 @@ private val GPU_CHIPS: Map<String, String> = mapOf(
     "Xclipse 940" to "EXYNOS2400 S5E9945",
     "Xclipse 950" to "EXYNOS2500 S5E9955",
     "Xclipse 960" to "EXYNOS2600 S5E9965",
+    "Xclipse 970" to "EXYNOS2700 S5E9975",
 )
 
 private val GPU_BY_SOC: Map<String, GpuInfo> = byChip(GPU_CHIPS) { GpuInfo(it, gpuFamily(it)) }
@@ -158,7 +160,7 @@ internal fun socNpu(socModel: String?): NpuInfo? {
 }
 
 private val SOC_CODE = Regex(
-    "(?:SDM|MSM|SM|MT|S5E|UMS|SC)\\d{3,4}|(?:EXYNOS|GS)\\d{3,4}|KIRIN\\d{3,4}[A-Z]*|TENSOR(?:G\\d)?|T\\d{3,4}",
+    "(?:SDM|MSM|QCM|SM|MT|S5E|UMS|SC)\\d{3,4}|(?:EXYNOS|GS)\\d{3,4}|KIRIN\\d{3,4}[A-Z]*|TENSOR(?:G\\d)?|T\\d{3,4}",
 )
 
 /**

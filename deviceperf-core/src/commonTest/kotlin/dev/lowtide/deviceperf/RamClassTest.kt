@@ -16,7 +16,8 @@ class RamClassTest {
     @Test fun reported11_is12() = assertEquals(12, ramClassGb(gib(11.0)))
     @Test fun reported13_is16() = assertEquals(16, ramClassGb(gib(13.0)))
     @Test fun reported14_is16() = assertEquals(16, ramClassGb(gib(14.0)))
-    @Test fun reported17_is24() = assertEquals(24, ramClassGb(gib(17.0)))
+    @Test fun reported17_is18() = assertEquals(18, ramClassGb(gib(17.0)))
+    @Test fun reported18_5_is24() = assertEquals(24, ramClassGb(gib(18.5)))
     @Test fun reported22_is24() = assertEquals(24, ramClassGb(gib(22.0)))
     @Test fun reported24_5_isCeiled25() = assertEquals(25, ramClassGb(gib(24.5)))
 }

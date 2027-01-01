@@ -100,4 +100,26 @@ class CapabilityTest {
         assertEquals(DeviceTier.Low, androidDevice("4xA78@2.4+4xA55@1.8").profile().tierUnder(saving))
         assertEquals(DeviceTier.Low, androidDevice("8xA53@2.0").profile().tierUnder(saving))
     }
+
+    @Test
+    fun check_scoresOfAPartlyReadCpu_areUnknownUnlessTheyAlreadyReachTheNeed() {
+        // Snapdragon 8 Gen 3 with its six big cores offline.
+        val parked = androidDevice("2xA520@2.27", ramGiB = 11.1, parked = 6).profile()
+        assertEquals(
+            RequirementCheck(emptySet(), setOf(Requirement.SingleCore, Requirement.MultiCore)),
+            parked.check(FeatureRequirements(minSingleCore = 1300, minMultiCore = 6000)),
+        )
+        assertTrue(parked.check(FeatureRequirements(minSingleCore = 300)).isMet)
+    }
+
+    @Test
+    fun tierUnder_canLeavePowerSavingOut_andNothingElse() {
+        fun under(conditions: DeviceConditions) = high.tierUnder(conditions, countPowerSaving = false)
+        assertEquals(DeviceTier.High, under(DeviceConditions(ThermalLevel.Nominal, isPowerSaveMode = true)))
+        assertEquals(DeviceTier.Mid, under(DeviceConditions(ThermalLevel.Serious, isPowerSaveMode = true)))
+        assertEquals(DeviceTier.Mid, under(DeviceConditions(isPowerSaveMode = true, isLowMemory = true)))
+        assertEquals(DeviceTier.Low, under(DeviceConditions(ThermalLevel.Critical, isPowerSaveMode = true)))
+        val saving = DeviceConditions(isPowerSaveMode = true)
+        assertEquals(high.tierUnder(saving), high.tierUnder(saving, countPowerSaving = true))
+    }
 }

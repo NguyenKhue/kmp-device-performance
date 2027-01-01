@@ -15,6 +15,11 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -70,6 +75,18 @@ internal object NoMpcStore : MpcStore {
     override fun put(buildKey: String, mpc: Int): Unit = Unit
 }
 
+/** How soon a profile read while some cores were offline may be read again, and the longest wait. */
+private val FIRST_REREAD = 1.seconds
+private val LONGEST_REREAD = 1.minutes
+
+/** The profile a classifier keeps; [reread] is set while it lacks the cores that were offline. */
+private class Kept(val profile: DeviceProfile, val reread: Reread?)
+
+/** When to read the device again. Reading costs milliseconds, perhaps on the main thread. */
+private class Reread(val after: Duration, private val since: TimeMark) {
+    val isDue: Boolean get() = since.elapsedNow() >= after
+}
+
 /**
  * The classifier both platform factories hand out.
  *
@@ -95,6 +112,12 @@ internal object NoMpcStore : MpcStore {
  * [profile] call instead, which starts it even though it answers from the memo. [profileNow] still
  * starts the fetch when nothing is stored yet, since otherwise no launch would ever fill the store.
  *
+ * A profile read while a whole cluster of cores was offline is kept too, but not for good. Once
+ * [FIRST_REREAD] has passed, the next call of either kind reads the signals again, and replaces the
+ * profile only if more cores answered. Otherwise the same instance stays and the wait doubles, up to
+ * [LONGEST_REREAD]: cores may stay offline for as long as the app runs, and its calls may come from
+ * the main thread. Such a reading uses the performance class the first one had, and waits for nothing.
+ *
  * Reading the device is I/O, so [profile] reads the store and the signals, and decides, inside
  * [readDispatcher]: calling it from the main thread is safe. [profileNow] cannot dispatch — it is
  * synchronous — so it reads on the caller's thread.
@@ -115,9 +138,10 @@ internal class DefaultDeviceClassifier(
     private val platform: Platform,
     private val readDispatcher: CoroutineDispatcher,
     private val conditionsReader: ConditionsReader = ConditionsReader { DeviceConditions() },
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : DeviceClassifier {
 
-    private val memo = AtomicReference<DeviceProfile?>(null)
+    private val memo = AtomicReference<Kept?>(null)
 
     /** The one slow-MPC fetch of this classifier, started by whichever caller needs it first. */
     private val sharedFetch = AtomicReference<Deferred<Int?>?>(null)
@@ -144,7 +168,7 @@ internal class DefaultDeviceClassifier(
     override suspend fun classify(): DeviceTier = profile().tier
 
     override fun profileNow(): DeviceProfile {
-        memo.load()?.let { return it }
+        memo.load()?.let { kept -> return if (kept.reread?.isDue == true) readAgain(kept) else kept.profile }
         val stored = storedMpc()
         // Only a missing answer is fetched here; a stored "no class" is left to profile(). The flag
         // is set before the memo, so a profile() that sees this memo also sees the flag.
@@ -155,11 +179,12 @@ internal class DefaultDeviceClassifier(
     }
 
     override suspend fun profile(): DeviceProfile {
-        memo.load()?.let { cached ->
+        memo.load()?.let { kept ->
             // The caller is already in a coroutine, so starting the fetch here is cheap; a
             // fetch that is already running is only joined, never started twice.
             if (reaskPending.load() && reaskPending.compareAndSet(true, false)) startFetch()
-            return cached
+            if (kept.reread?.isDue != true) return kept.profile
+            return withContext(readDispatcher) { readAgain(kept) }
         }
         return withContext(readDispatcher) {
             val stored = storedMpc()
@@ -258,7 +283,23 @@ internal class DefaultDeviceClassifier(
      * the compare-and-set returns what the winner stored.
      */
     private fun storeIfAbsent(profile: DeviceProfile): DeviceProfile =
-        if (memo.compareAndSet(null, profile)) profile else memo.load() ?: profile
+        replace(null, kept(profile, FIRST_REREAD))
+
+    /** Reads the device once more after [old], which lacks the cores that were offline. */
+    private fun readAgain(old: Kept): DeviceProfile {
+        val new = compute(staticSignals(), old.profile.signals.mediaPerformanceClass)
+        val isBetter = readCores(new.signals.cpuClusters) > readCores(old.profile.signals.cpuClusters)
+        val wait = ((old.reread?.after ?: FIRST_REREAD) * 2).coerceAtMost(LONGEST_REREAD)
+        return replace(old, if (isBetter) kept(new, FIRST_REREAD) else kept(old.profile, wait))
+    }
+
+    private fun kept(profile: DeviceProfile, wait: Duration): Kept {
+        val isPartial = isPartlyRead(profile.signals.cpuClusters)
+        return Kept(profile, if (isPartial) Reread(wait, timeSource.markNow()) else null)
+    }
+
+    private fun replace(old: Kept?, new: Kept): DeviceProfile =
+        if (memo.compareAndSet(old, new)) new.profile else (memo.load() ?: new).profile
 
     /** Merge the class into the signals, then decide. A non-positive class changes nothing. */
     private fun compute(signals: DeviceSignals, extraMpc: Int?): DeviceProfile {

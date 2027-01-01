@@ -205,7 +205,8 @@ suspend fun tune(classifier: DeviceClassifier) {
 | Waits for Play services | up to `TierConfig.asyncTimeout` | never |
 | Use it | as the first call, from any coroutine | when there is no coroutine, or the answer is needed this instant |
 
-Every call on a classifier returns the **same** profile: whichever call runs first decides it. So if
+Every call on a classifier returns the **same** profile (the one exception is
+[cores that are offline](#known-limits)): whichever call runs first decides it. So if
 `profileNow()` runs first, the Play services answer is not part of this launch's profile. The fetch
 still runs in the background, and its answer is cached for the next launch.
 
@@ -354,6 +355,14 @@ typically within about 20%, but some chips are far off: the GPU of the Unisoc T6
 fast as the score suggests, that of the Dimensity 9200 and 8350 about 1.7 times as fast. For graphics
 that must hold a frame rate, measure frames too.
 
+**`High` is a wide tier for graphics.** It says the CPU and RAM are good, and GPUs differ more than CPUs
+do. In GFXBench's Aztec Ruins (High Tier, offscreen), the GPU of a Galaxy S25 Ultra's chip draws about 100
+frames per second, and two others that are `High` with 8 GB of RAM draw
+[about 24 (Exynos 1580)](https://www.notebookcheck.net/Samsung-Xclipse-540-Benchmarks-and-Specs.1006191.0.html) and
+[about 35 (Snapdragon 7 Gen 4)](https://www.notebookcheck.net/Qualcomm-Adreno-722-Benchmarks-and-Specs.1091462.0.html).
+So for a heavy effect, such as blur over a camera picture, ask for more than the tier: add a `minMultiCore`
+you have checked on a real phone. The Exynos 1580 is estimated at about 3 900, the S25 Ultra at about 10 000.
+
 These can be required too:
 
 - `minTier` and `cpuFeatures` (dot product, I8MM, SME2, …).
@@ -379,6 +388,9 @@ when (profile.tierUnder(conditions)) {         // the tier to act on now
 
 `tierUnder` drops one step while the device is hot, saving power or short of memory, and to `Low`
 when it is too hot. Read the conditions right before heavy work.
+
+Many people leave power saving on all day. For work that costs little beside what the app does anyway,
+`profile.tierUnder(conditions, countPowerSaving = false)` counts only heat and memory.
 
 During long work, such as a camera or a video, follow them instead of asking again and again:
 
@@ -431,10 +443,12 @@ Labs Inc.; this project is not affiliated with or endorsed by them.
 | `High` if | RAM ≥ 8 GB, single core ≥ 1300 **and** multi core ≥ 3200 | RAM ≥ 6 GB and the same CPU scores |
 | `Mid` | otherwise | otherwise |
 
-An unreadable RAM size or CPU never produces `High`, and never `Low` by itself.
+An unreadable RAM size or CPU never produces `High`, and never `Low` by itself. A CPU that is only partly
+read, because some cores are offline, never produces `Low` either; it can still produce `High` if the
+other cores are fast enough alone.
 
 **RAM class.** A phone reports less RAM than it is sold with, so the reported size is rounded **up** to
-the nearest marketed size: 1, 2, 3, 4, 6, 8, 10, 12, 16 or 24 GB (3.54 → 4, 6.98 → 8, 13 → 16). That
+the nearest marketed size: 1, 2, 3, 4, 6, 8, 10, 12, 16, 18 or 24 GB (3.54 → 4, 6.98 → 8, 13 → 16). That
 is `profile.ramClassGb`.
 
 ## Signals
@@ -524,7 +538,7 @@ Measured on a Samsung Galaxy M21 (Exynos 9611, 4 GB, Android 12), with a minifie
 |---|---|
 | `create()` + `profileNow()`, first call in a fresh process (main thread) | ~13 ms, mostly class loading |
 | `create()` + `profileNow()`, warm | ~2.7 ms |
-| Any later call on the same classifier | ~13 ns (`profileNow()`), ~45 ns (`profile()`) |
+| Any later call on the same classifier, once every core has answered | ~13 ns (`profileNow()`), ~45 ns (`profile()`) |
 
 A Galaxy S25 Ultra takes ~2.5 ms for the first call and ~0.5 ms warm. `profile()` does the same work in
 the background, plus the wait for Play services the first time.
@@ -537,7 +551,11 @@ the background, plus the wait for Play services the first time.
 - **iOS devices are recognized by model**, so an unknown model string has no CPU score and lands in
   `Mid`.
 - **A CPU cluster whose cores are all offline** cannot be read: the kernel refuses to report its
-  frequency. If the big cores are parked when the app starts, the device looks slower than it is.
+  frequency. Until it can be, the device is at least `Mid` as far as its CPU goes, with `cpu-unknown` as the
+  reason unless the other cores are fast enough for `High`; `check` lists a score they do not reach as `unknown`, and
+  `profile.cpu`, `fit` and `backendsFor` count only the cores that answered. Later calls read the device again
+  by themselves: after 1 second, then 2, 4, and so on, at most once a minute. When `profileNow()` does
+  so, it costs its caller about as much as a warm first call (the table above).
 - **Play services** answers `null` when it is missing, too old or failing. That is not an error:
   the device is classified from the other signals.
 

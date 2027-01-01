@@ -89,4 +89,28 @@ class DefaultTierPolicyTest {
         )
         assertDecision(DeviceTier.High, TierReason.Heuristic(6, null), androidDevice(MID_RANGE, 5.5), lenient)
     }
+
+    @Test
+    fun parkedCores_neverForceLow() {
+        val unread = TierReason.Heuristic(12, "cpu-unknown")
+        // Exynos 1580 with its four big cores offline, then only the fastest one.
+        assertDecision(DeviceTier.Mid, unread, androidDevice("4xA520@1.95", 11.1, parked = 4))
+        assertDecision(DeviceTier.Mid, unread, androidDevice("3xA720@2.6+4xA520@1.95", 11.1, parked = 1))
+        // Snapdragon 8 Gen 3 with its six big cores offline.
+        assertDecision(DeviceTier.Mid, unread, androidDevice("2xA520@2.27", 11.1, parked = 6))
+        // RAM still counts.
+        assertDecision(
+            DeviceTier.Low,
+            TierReason.Heuristic(4, "ram"),
+            androidDevice("4xA520@1.95", 3.7, parked = 4),
+        )
+    }
+
+    @Test
+    fun parkedCores_doNotHoldBackWhatTheOthersProve() {
+        val fast = TierReason.Heuristic(12, null)
+        // Snapdragon 8 Gen 3 and Galaxy S25 Ultra, each without its fastest cluster.
+        assertDecision(DeviceTier.High, fast, androidDevice("5xA720@3.15+2xA520@2.27", 11.1, parked = 1))
+        assertDecision(DeviceTier.High, fast, androidDevice("6xOryonG2-M@3.53", 11.1, parked = 2))
+    }
 }

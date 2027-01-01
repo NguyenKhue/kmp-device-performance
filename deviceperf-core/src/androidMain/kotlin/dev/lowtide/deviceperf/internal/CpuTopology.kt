@@ -78,6 +78,9 @@ internal fun policyCoresPath(policy: String): String = "$CPUFREQ_DIR/$policy/rel
  * Clusters come from the kernel's frequency [policies]. Where those cannot be read, the [cpus] are
  * grouped by design and clock instead. A cluster's design is taken from any of its cores that
  * [info] lists, since a parked core is missing there while its siblings are not.
+ *
+ * While a whole cluster is offline the kernel refuses to read its clock, or removes its files. It is
+ * then listed without a clock, so that the CPU is not taken for only the cores that are awake.
  */
 internal fun cpuClusters(
     policies: List<String>,
@@ -94,10 +97,12 @@ internal fun cpuClusters(
         CpuCluster(members.size, readKhz(policyFreqPath(policy), readFile), id?.implementer, id?.part)
     }
     val clusters = if (fromPolicies.any { it.maxFreqKhz != null }) {
-        fromPolicies
+        val left = cpus.size - fromPolicies.sumOf { it.cores }
+        if (left > 0) fromPolicies + CpuCluster(left, null) else fromPolicies
     } else {
-        cpus.groupBy { cpu -> ids[cpu] to readKhz(cpuFreqPath(cpu), readFile) }
-            .filterKeys { (id, khz) -> id != null || khz != null }
+        val groups = cpus.groupBy { cpu -> ids[cpu] to readKhz(cpuFreqPath(cpu), readFile) }
+        val anyClock = groups.keys.any { (_, khz) -> khz != null }
+        groups.filterKeys { (id, khz) -> id != null || khz != null || anyClock }
             .map { (key, members) ->
                 val (id, khz) = key
                 CpuCluster(members.size, khz, id?.implementer, id?.part)

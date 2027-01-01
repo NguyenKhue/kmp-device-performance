@@ -104,4 +104,19 @@ class CpuTopologyTest {
     fun clusters_nothingReadable_isEmpty() {
         assertEquals(emptyList(), cpuClusters(listOf("policy0"), (0..7).toList(), null) { null })
     }
+
+    @Test
+    fun clusters_parkedCluster_isListedWithoutAClock() {
+        val parked = listOf(CpuCluster(4, null), M21_CLUSTERS[0])
+        val info = parseCpuInfo((0..3).joinToString("") { block(it, A53) })
+        val cpus = (0..7).toList()
+        // The kernel keeps the policy and refuses to read its clock.
+        val busy = M21_FILES - policyFreqPath("policy4")
+        assertEquals(parked, cpuClusters(listOf("policy0", "policy4"), cpus, info, busy::get))
+        // An older kernel removes the policy.
+        assertEquals(parked, cpuClusters(listOf("policy0"), cpus, info, M21_FILES::get))
+        // And without policies, the files of each core.
+        val perCore = (0..3).associate { cpuFreqPath(it) to "1742000" }
+        assertEquals(parked, cpuClusters(emptyList(), cpus, info, perCore::get))
+    }
 }

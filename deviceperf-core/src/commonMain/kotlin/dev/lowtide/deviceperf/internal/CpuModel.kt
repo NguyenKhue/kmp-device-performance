@@ -54,7 +54,7 @@ private val CORE_SPEEDS: Map<Int, CoreSpeed> = mapOf(
     key(ARM, 0xd87) to CoreSpeed(482), // Cortex-A725
     key(ARM, 0xd85) to CoreSpeed(712), // Cortex-X925
     key(ARM, 0xd8a) to CoreSpeed(158), // C1-Nano
-    key(ARM, 0xd8b) to CoreSpeed(465), // C1-Pro
+    key(ARM, 0xd8b) to CoreSpeed(465), // C1-Pro; C2-Pro reports the same number
     key(ARM, 0xd90) to CoreSpeed(612), // C1-Premium
     key(ARM, 0xd8c) to CoreSpeed(767), // C1-Ultra
     key(ARM, 0xd96) to CoreSpeed(760), // C2-Ultra
@@ -97,27 +97,37 @@ private fun scoreFromClock(ghz: Double): Double = 58.8 * ghz.pow(2.816)
  * Estimates the CPU's speed from its clusters, or `null` when no cluster has a readable clock.
  *
  * The single-core score is the best core's; the multi-core score grows with the sum over all cores.
- * A core whose design is not in the table is rated by its clock.
+ * A core whose design is not in the table is rated by its clock, but not above a known core that
+ * runs at least as fast: vendors give their fastest core the highest clock.
+ *
+ * A cluster that [isUnread] is left out, so the scores are then the least the CPU can do.
  */
 internal fun estimateCpu(clusters: List<CpuCluster>): CpuEstimate? {
-    val rated = clusters.filter { it.cores > 0 && (it.maxFreqKhz ?: 0L) >= MIN_PLAUSIBLE_KHZ }
+    val rated = clusters.filter { it.cores > 0 && !it.isUnread }
     val fastestKhz = rated.maxOfOrNull { it.maxFreqKhz ?: 0L } ?: return null
+    // With a cluster missing nobody knows whether the fastest one left is the device's fastest.
+    val isWhole = rated.size == clusters.size
+
+    fun knownScore(cluster: CpuCluster): Double? {
+        val speed = speedOf(cluster) ?: return null
+        val khz = cluster.maxFreqKhz ?: return null
+        return (if (isWhole && khz == fastestKhz) speed.perGhz else speed.slower) * khz / KHZ_PER_GHZ
+    }
 
     var best = 0.0
     var basis = EstimateBasis.Frequency
     var total = 0.0
     for (cluster in rated) {
         val khz = cluster.maxFreqKhz ?: continue
-        val ghz = khz / KHZ_PER_GHZ
-        val speed = speedOf(cluster)
-        val score = when {
-            speed == null -> scoreFromClock(ghz)
-            khz == fastestKhz -> speed.perGhz * ghz
-            else -> speed.slower * ghz
-        }
-        if (score > best) {
+        val known = knownScore(cluster)
+        val score = known ?: minOf(
+            scoreFromClock(khz / KHZ_PER_GHZ),
+            rated.filter { (it.maxFreqKhz ?: 0L) >= khz }.mapNotNull(::knownScore).maxOrNull()
+                ?: Double.MAX_VALUE,
+        )
+        if (score > best || score == best && known != null) {
             best = score
-            basis = if (speed == null) EstimateBasis.Frequency else EstimateBasis.CoreDesign
+            basis = if (known == null) EstimateBasis.Frequency else EstimateBasis.CoreDesign
         }
         total += cluster.cores * score
     }
@@ -127,6 +137,20 @@ internal fun estimateCpu(clusters: List<CpuCluster>): CpuEstimate? {
         basis = basis,
     )
 }
+
+/** The cluster's clock could not be read. That is so while all of its cores are offline. */
+private val CpuCluster.isUnread: Boolean
+    get() = (maxFreqKhz ?: 0L) < MIN_PLAUSIBLE_KHZ
+
+/** How many cores have a clock that could be read. */
+internal fun readCores(clusters: List<CpuCluster>): Int = clusters.filterNot { it.isUnread }.sumOf { it.cores }
+
+/**
+ * Whether some clusters could be read and others not: cores that are offline right now and may
+ * answer later. A device that tells no clock at all (the emulator) never will, and is not partly read.
+ */
+internal fun isPartlyRead(clusters: List<CpuCluster>): Boolean =
+    clusters.any { it.isUnread } && clusters.any { !it.isUnread }
 
 private fun speedOf(cluster: CpuCluster): CoreSpeed? {
     val implementer = cluster.implementer ?: return null

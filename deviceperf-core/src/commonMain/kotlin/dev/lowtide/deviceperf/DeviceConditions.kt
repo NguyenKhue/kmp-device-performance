@@ -60,10 +60,18 @@ public class DeviceConditions(
  * hot, saving power or short of memory, and [DeviceTier.Low] while it is too hot. The profile's own
  * tier does not change, so this goes back up as soon as the conditions do.
  */
-public fun DeviceProfile.tierUnder(conditions: DeviceConditions): DeviceTier {
+public fun DeviceProfile.tierUnder(conditions: DeviceConditions): DeviceTier =
+    tierUnder(conditions, countPowerSaving = true)
+
+/**
+ * The same, and with [countPowerSaving] `false` a device that is only saving power keeps its tier.
+ * For work that costs little beside what the app does anyway, such as an effect over a camera
+ * picture: many people leave power saving on all day.
+ */
+public fun DeviceProfile.tierUnder(conditions: DeviceConditions, countPowerSaving: Boolean): DeviceTier {
     if (conditions.thermal == ThermalLevel.Critical) return DeviceTier.Low
     val constrained = conditions.thermal == ThermalLevel.Serious ||
-        conditions.isPowerSaveMode == true ||
+        countPowerSaving && conditions.isPowerSaveMode == true ||
         conditions.isLowMemory == true
     if (!constrained) return tier
     return if (tier == DeviceTier.High) DeviceTier.Mid else DeviceTier.Low

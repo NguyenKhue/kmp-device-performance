@@ -15,6 +15,7 @@ class SocsTest {
             "SM8650-AB" to "SM8650",
             "QTI SM8550" to "SM8550",
             "MSM8998" to "MSM8998",
+            "QCM6490" to "QCM6490",
             "MT6878V/ZA" to "MT6878",
             "Tensor" to "TENSOR",
             "Tensor G5" to "TENSORG5",
@@ -38,6 +39,8 @@ class SocsTest {
             "Tensor" to GpuInfo("Mali-G78", GpuFamily.Mali),
             "Tensor G5" to GpuInfo("PowerVR DXT-48-1536", GpuFamily.PowerVr),
             "s5e9945" to GpuInfo("Xclipse 940", GpuFamily.Xclipse),
+            "s5e9975" to GpuInfo("Xclipse 970", GpuFamily.Xclipse),
+            "QCM6490" to GpuInfo("Adreno 643", GpuFamily.Adreno),
             // One letter apart, and different GPUs.
             "Kirin 9000" to GpuInfo("Mali-G78", GpuFamily.Mali),
             "Kirin 9000S" to GpuInfo("Maleoon 910", GpuFamily.Maleoon),

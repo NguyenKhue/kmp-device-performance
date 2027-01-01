@@ -1,5 +1,7 @@
 package dev.lowtide.deviceperf
 
+import dev.lowtide.deviceperf.internal.isPartlyRead
+
 /**
  * What a feature needs from the device. Every requirement left at its default is not checked.
  *
@@ -76,7 +78,7 @@ public enum class Requirement {
  *
  * @property missing the requirements the device does not meet.
  * @property unknown the requirements that could not be checked because the device did not provide
- *   the signal. They count as not met; an app that would rather allow the feature then can look at
+ *   the signal, or whose score is too low only while some of its cores are offline. They count as not met; an app that would rather allow the feature then can look at
  *   [missing] alone.
  */
 public class RequirementCheck(
@@ -103,9 +105,9 @@ public fun DeviceProfile.check(requirements: FeatureRequirements): RequirementCh
     val missing = mutableSetOf<Requirement>()
     val unknown = mutableSetOf<Requirement>()
 
-    fun atLeast(requirement: Requirement, needed: Int, actual: Int?) {
-        if (needed <= 0) return
-        if (actual == null) unknown += requirement else if (actual < needed) missing += requirement
+    fun atLeast(requirement: Requirement, needed: Int, actual: Int?, isPartlyRead: Boolean = false) {
+        if (needed <= 0 || actual != null && actual >= needed) return
+        if (actual == null || isPartlyRead) unknown += requirement else missing += requirement
     }
 
     fun holds(requirement: Requirement, actual: Boolean?) {
@@ -114,8 +116,9 @@ public fun DeviceProfile.check(requirements: FeatureRequirements): RequirementCh
 
     if (tier < requirements.minTier) missing += Requirement.Tier
     atLeast(Requirement.Ram, requirements.minRamGb, ramClassGb)
-    atLeast(Requirement.SingleCore, requirements.minSingleCore, cpu?.singleCore)
-    atLeast(Requirement.MultiCore, requirements.minMultiCore, cpu?.multiCore)
+    val isCpuPartlyRead = isPartlyRead(signals.cpuClusters)
+    atLeast(Requirement.SingleCore, requirements.minSingleCore, cpu?.singleCore, isCpuPartlyRead)
+    atLeast(Requirement.MultiCore, requirements.minMultiCore, cpu?.multiCore, isCpuPartlyRead)
     if (requirements.cpuFeatures.isNotEmpty()) {
         val actual = signals.cpuFeatures
         if (actual == null) {

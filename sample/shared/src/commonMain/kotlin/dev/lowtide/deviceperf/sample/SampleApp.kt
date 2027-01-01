@@ -214,7 +214,7 @@ private fun reasonText(reason: TierReason, tier: DeviceTier): String = when (rea
         "ram" -> "its ${reason.ramClassGb ?: "?"} GB of RAM keep it in $tier"
         "cpu" -> "its CPU speed keeps it in $tier"
         "ram-unknown" -> "its RAM could not be read"
-        "cpu-unknown" -> "its CPU could not be recognized"
+        "cpu-unknown" -> "its CPU could not be recognized, or not all of it read"
         "no-signals" -> "nothing could be read"
         // A custom policy can name its own limits.
         else -> "limited by ${reason.limitedBy}"

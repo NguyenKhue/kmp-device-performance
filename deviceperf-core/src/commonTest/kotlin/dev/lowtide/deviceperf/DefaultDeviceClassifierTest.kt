@@ -33,6 +33,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 
 private const val BUILD_KEY = "build-42"
 
@@ -61,6 +65,10 @@ private fun androidSignals(
     manufacturer = "Test",
     osVersion = "16",
 )
+
+/** A Snapdragon 8 Gen 3 phone: awake, and with its six big cores offline. */
+private val AWAKE = androidDevice("1xX4@3.3+5xA720@3.15+2xA520@2.27", ramGiB = 11.1)
+private val PARKED = androidDevice("2xA520@2.27", ramGiB = 11.1, parked = 6)
 
 private class FakeSignalReader(private val signals: () -> DeviceSignals) : SignalReader {
     var calls: Int = 0
@@ -163,6 +171,7 @@ private fun newClassifier(
     store: MpcStore = FakeMpcStore(),
     config: TierConfig = TierConfig(),
     readDispatcher: CoroutineDispatcher = readDispatcherOf(scope),
+    timeSource: TimeSource = TimeSource.Monotonic,
 ): DefaultDeviceClassifier = DefaultDeviceClassifier(
     reader = reader,
     config = config,
@@ -172,6 +181,7 @@ private fun newClassifier(
     scope = lazyOf(scope),
     platform = Platform.Android,
     readDispatcher = readDispatcher,
+    timeSource = timeSource,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class) // advanceUntilIdle, runCurrent
@@ -692,5 +702,100 @@ class DefaultDeviceClassifierTest {
 
         assertEquals(DeviceConditions(), classifier.conditions())
         assertEquals(DeviceConditions(ThermalLevel.Serious), classifier.conditions())
+    }
+
+    @Test
+    fun parkedCores_areReadAgain_untilTheyAnswer() = runTest(StandardTestDispatcher()) {
+        var device = PARKED
+        val time = TestTimeSource()
+        val reader = FakeSignalReader { device }
+        val classifier = newClassifier(scope = this, reader = reader, timeSource = time)
+        assertEquals(DeviceTier.Mid, classifier.profileNow().tier)
+
+        device = AWAKE
+        time += 1.seconds
+        val whole = classifier.profileNow()
+        assertEquals(DeviceTier.High, whole.tier)
+
+        // Complete now, so it is kept for good.
+        device = PARKED
+        time += 60.minutes
+        assertSame(whole, classifier.profileNow())
+        assertSame(whole, classifier.profile())
+        assertEquals(2, reader.calls)
+    }
+
+    @Test
+    fun coresParkedForLong_areReadRarely_andGiveTheSameProfile() = runTest(StandardTestDispatcher()) {
+        val time = TestTimeSource()
+        val reader = FakeSignalReader { PARKED }
+        val classifier = newClassifier(scope = this, reader = reader, timeSource = time)
+        val first = classifier.profileNow()
+
+        // A page that opens ten times within the first second reads nothing more.
+        repeat(10) { assertSame(first, classifier.profileNow()) }
+        assertEquals(1, reader.calls)
+
+        // Called every second for ten minutes: after 1, 2, 4, 8, 16 and 32 seconds, then once a minute.
+        repeat(600) {
+            time += 1.seconds
+            assertSame(first, classifier.profileNow())
+        }
+        assertEquals(1 + 6 + 8, reader.calls)
+    }
+
+    @Test
+    fun parkedCores_profileReadsAgainOnTheReadDispatcher() = runTest(StandardTestDispatcher()) {
+        var device = PARKED
+        val time = TestTimeSource()
+        val dispatcher = CountingDispatcher(readDispatcherOf(this))
+        val classifier = newClassifier(
+            scope = this,
+            reader = FakeSignalReader { device },
+            readDispatcher = dispatcher,
+            timeSource = time,
+        )
+        classifier.profileNow()
+        assertEquals(0, dispatcher.dispatches)
+
+        device = AWAKE
+        time += 1.seconds
+        assertEquals(DeviceTier.High, classifier.profile().tier)
+        assertEquals(1, dispatcher.dispatches)
+    }
+
+    @Test
+    fun parkedCores_aReadingOfFewerCores_replacesNothing() = runTest(StandardTestDispatcher()) {
+        // Only the fastest core is offline at first, then all the big ones.
+        var device = androidDevice("5xA720@3.15+2xA520@2.27", ramGiB = 11.1, parked = 1)
+        val time = TestTimeSource()
+        val classifier = newClassifier(scope = this, reader = FakeSignalReader { device }, timeSource = time)
+        val first = classifier.profileNow()
+        assertEquals(DeviceTier.High, first.tier)
+
+        device = PARKED
+        time += 1.seconds
+        assertSame(first, classifier.profileNow())
+    }
+
+    @Test
+    fun parkedCores_readAgain_keepThePerformanceClass() = runTest(StandardTestDispatcher()) {
+        var device = PARKED
+        val time = TestTimeSource()
+        val source = FakeMpcSource(answer = 34)
+        val classifier = newClassifier(
+            scope = this,
+            reader = FakeSignalReader { device },
+            mpcSource = source,
+            timeSource = time,
+        )
+        assertEquals(TierReason.MediaPerformanceClass(34), classifier.profile().reason)
+
+        device = AWAKE
+        time += 1.seconds
+        val whole = classifier.profile()
+        assertEquals(TierReason.MediaPerformanceClass(34), whole.reason)
+        assertEquals(AWAKE.cpuClusters, whole.signals.cpuClusters)
+        assertEquals(1, source.calls)
     }
 }

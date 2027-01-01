@@ -20,7 +20,8 @@ public enum class Platform {
  *   none, which says nothing about its speed: some flagships declare none.
  * @property socModel the chip: `Build.SOC_MODEL` on Android 12+, the chip's name (`A18 Pro`) on iOS.
  *   Older Android versions name it only on MediaTek, Exynos and Kirin phones.
- * @property cpuClusters the CPU's core groups; empty on iOS, where the chip is known instead.
+ * @property cpuClusters the CPU's core groups; empty on iOS, where the chip is known instead. A group
+ *   without a clock was offline when it was read.
  * @property cpuFeatures the AI-relevant instructions the CPU reports, or `null` when unreadable.
  * @property is64BitProcess whether this process is 64-bit; a 32-bit one cannot hold a large model.
  */
